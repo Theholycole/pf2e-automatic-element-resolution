@@ -2,7 +2,7 @@
 // comments name the official text a row leans on. Pure: the Foundry side reads the world into plain data and carries out the plan.
 
 import { SURFACES, bodyFrom, burstSquares, layerOf, movedSquares, onTop, touches } from "./surfaces.js";
-import { breaksSurface } from "./matchups.js";
+import { SURFACE_ELEMENTS, breaksSurface } from "./matchups.js";
 
 export const DEFAULTS = { conductFraction: 0.5, conductReach: 30 };
 
@@ -271,3 +271,12 @@ export const shareOf = (amount, degree) => Math.floor(amount * (BASIC_SAVE[degre
 // GM Core's DC by level (Table 10-5), for what comes from no one's spell or class DC.
 const LEVEL_DCS = [14, 15, 16, 18, 19, 20, 22, 23, 24, 26, 27, 28, 30, 31, 32, 34, 35, 36, 38, 39, 40, 42, 44, 46, 48, 50];
 export const levelDC = (level) => LEVEL_DCS[Math.max(0, Math.min(25, Math.round(Number(level) || 0)))];
+
+// The GM painting one surface onto another: what the two make together, as when its element reaches the other (burning on a gale: an ember
+// cloud), or the other's element reaches it. None: the new one goes on top as it is. Only what simply turns into something; a reaction that needs
+// a save, a target or a source isn't a mix.
+export function mixOf(painted, existing) {
+    const turns = (element, material) => SURFACE_REACTIONS.find((row) => row.element === element && row.surfaces.includes(material) && row.to !== undefined && !row.conduct && !row.drift && !row.fan && !row.notTrail);
+    const row = turns(SURFACE_ELEMENTS[painted], existing) ?? turns(SURFACE_ELEMENTS[existing], painted);
+    return row ? row.to : undefined;
+}

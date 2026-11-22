@@ -5,7 +5,7 @@ import { bodyFrom, layerOf, nextTo, openSquares, squareKey, touches } from "../s
 import { OBJECTS, burstFormula, burstPlan, goesOff, objectInfo, objectsOf, setOff } from "../src/objects.js";
 import { STARTING_GROUND, STORMS, madnessPlan, pickWarnings, scatterPlan, stormInfo, strikePlan, swarmPlan, windPlan } from "../src/storms.js";
 import { fieldEffect, nextField } from "../src/fields.js";
-import { creaturePlans, elementsFrom, leavePlan, levelDC, shareOf, surfacePlans } from "../src/reactions.js";
+import { creaturePlans, elementsFrom, leavePlan, levelDC, mixOf, shareOf, surfacePlans } from "../src/reactions.js";
 import { carriedElements, enteredSquares, needsCard, pathSquares, trailPlans, weaknessPlan } from "../src/carry.js";
 import { environmentMaterial } from "../src/surfaces.js";
 import { rainPuddles, roundPlan, tickSurfaces } from "../src/ticks.js";
@@ -663,4 +663,14 @@ test("darkness blinds those without darkvision; low light conceals", () => {
     const on = (element, material) => surfacePlans({ elements: [{ element, amount: 0 }], contact: ["0,0"], surfaces: [{ id: "s", material, squares: ["0,0"] }], creatures: [], dc: 20 })[0];
     assert.equal(on("light", "lowlight").to, null);
     assert.equal(on("darkness", "lowlight").to, "darkness");
+});
+
+test("mixing painted surfaces: what the two make together", () => {
+    assert.equal(mixOf("burning", "gale"), "embers", "fire on a gale");
+    assert.equal(mixOf("gale", "burning"), "embers", "either way round");
+    assert.equal(mixOf("water", "burning"), "water", "water puts it out");
+    assert.equal(mixOf("ice", "burning"), null, "cold smothers it");
+    assert.equal(mixOf("burning", "plants"), "burning");
+    assert.equal(mixOf("water", "metal"), undefined, "lightning through metal isn't a mix");
+    assert.equal(mixOf("sand", "mud"), undefined, "nothing to make: it just covers");
 });

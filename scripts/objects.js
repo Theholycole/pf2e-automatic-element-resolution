@@ -1,7 +1,7 @@
 // Objects on the map (src/objects.js): a PF2e hazard actor for each kind, in a world folder, with Hardness and Hit Points. Damage to one, or an area
 // of the right element, makes its card; the GM's Apply does the damage, leaves the ground, removes it, and sets off what else that reaches.
 
-import { MODULE_ID, creatureOf, creaturesOf, levelOf, partyLevel } from "./foundry.js";
+import { MODULE_ID, creatureOf, creaturesOf, levelOf, paintSquares, partyLevel } from "./foundry.js";
 export { partyLevel };
 import { postPlan } from "./cards.js";
 import { OBJECTS, burstFormula, burstPlan, setOff } from "../src/objects.js";
@@ -53,15 +53,29 @@ export async function burstObject(token, object) {
     const creatures = creaturesOf(scene, floor).filter((creature) => !objectOfActor(scene.tokens.get(creature.id)?.actor));
     // (Placed before objects had levels: level 0, so the party's.)
     const level = token.actor?.level || partyLevel(scene);
-    return postPlan(burstPlan(object, token.id, creatureOf(token).squares, creatures, { dc: levelDC(level), formula: burstFormula(level) }), scene, { level: floor });
+    const plan = burstPlan(object, token.id, creatureOf(token).squares, creatures, { dc: levelDC(level), formula: burstFormula(level) });
+    // (It goes at once: its element on the ground, the object gone, and what that reaches set off. The card is for the saves and the damage.)
+    if (plan.to !== undefined && plan.squares.length) await paintSquares(scene, plan.squares, plan.to, { level: floor });
+    await finishBurst(scene, { burst: plan.burst, level: floor });
+    return postPlan({ ...plan, squares: [], to: undefined, burst: null }, scene, { level: floor });
 }
 
-// The GM applied it: it's gone, and what this reached that it sets off goes too.
+// It's gone, and what it reached that it sets off goes too.
 export async function finishBurst(scene, state) {
     const { tokenId, element, squares } = state.burst;
     const token = scene.tokens.get(tokenId);
     if (token) await token.delete();
     for (const { token: other, object } of objectsIn(scene, squares)) if (other.id !== tokenId && (!state.level || levelOf(scene, other) === state.level) && setOff(object, [{ element }])) await burstObject(other, object);
+}
+
+// An object brought to 0 Hit Points by anything (a hit, or the GM's own edit) bursts.
+export async function onObjectHurt(actor, change) {
+    if (!game.users.activeGM?.isSelf) return;
+    const object = objectOfActor(actor);
+    const token = actor.token ?? actor.getActiveTokens?.(false, true)?.[0];
+    if (!object || !token?.parent) return;
+    const hp = foundry.utils.getProperty(change, "system.attributes.hp.value");
+    if (hp !== undefined && Number(hp) <= 0) await burstObject(token, object);
 }
 
 export const squareOfCanvas = (scene, x, y) => squareKey(Math.floor(x / scene.grid.size), Math.floor(y / scene.grid.size));

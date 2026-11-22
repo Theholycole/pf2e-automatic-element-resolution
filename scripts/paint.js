@@ -9,6 +9,7 @@ import { scatterGround, setStorm, stormOf } from "./storms.js";
 import { createItems } from "./items.js";
 import { SURFACES } from "../src/surfaces.js";
 import { OBJECTS, objectInfo } from "../src/objects.js";
+import { mixOf } from "../src/reactions.js";
 import { surfaceInfo } from "../src/hover.js";
 import { STARTING_GROUND, STORMS, stormInfo } from "../src/storms.js";
 import { FIELD_ELEMENTS, fieldEffect, fieldLabel } from "../src/fields.js";
@@ -18,6 +19,8 @@ let stroke = null;
 let lasting = false;
 // (Fill: a drag paints the rectangle between where it began and where it ends, not just the squares it crosses.)
 let fill = false;
+// (Mix: painting a surface onto another makes what the two make together, rather than covering it.)
+let mix = true;
 let preview = null;
 let dialog = null;
 let objectLevel = 1;
@@ -80,7 +83,19 @@ async function onUp() {
     clearPreview();
     if (picked && typeof picked === "object" && "field" in picked) return paintField(canvas.scene, [...keys], picked.field);
     // (Painting over the same surface clears only it, not a floor under it.)
-    await paintSquares(canvas.scene, [...keys], clearing ? null : picked, { lasting, ...(clearing ? { from: picked } : {}) });
+    if (clearing) return paintSquares(canvas.scene, [...keys], null, { lasting, from: picked });
+    // (Mixing: each surface already there that makes something with this one, on its own squares.)
+    let left = [...keys];
+    if (mix && picked) {
+        for (const surface of surfacesOf(canvas.scene).filter((each) => each.material !== picked)) {
+            const here = left.filter((key) => surface.squares.includes(key));
+            const made = here.length ? mixOf(picked, surface.material) : undefined;
+            if (made === undefined) continue;
+            await paintSquares(canvas.scene, here, made, { lasting, from: surface.material });
+            left = left.filter((key) => !here.includes(key));
+        }
+    }
+    if (left.length) await paintSquares(canvas.scene, left, picked, { lasting });
     if (picked === "oil" && !clearing) await onOilPainted(canvas.scene, [...keys]);
 }
 
@@ -116,7 +131,7 @@ function windowHTML() {
     const cycle = cycleOf(scene);
     return `<div class="pf2e-elements-paint">
         <nav class="pf2e-elements-tabs"><button type="button" data-tab="surfaces" class="active">Surfaces</button><button type="button" data-tab="objects">Objects</button><button type="button" data-tab="weather">Weather</button><button type="button" data-tab="fields">Fields</button><button type="button" data-tab="items">Items</button></nav>
-        <section data-section="surfaces"><div class="pf2e-elements-grid">${surfaces}<button type="button" data-pick="surface" data-value="" ${tooltip({ title: "Erase", lines: ["Clears the surface from the squares you click or drag over."] })}>Erase</button></div><label ${tooltip({ title: "Fill an area", lines: ["Drag from one corner to the other to fill the rectangle between them. Off: a drag paints only the squares it crosses."] })}><input type="checkbox" data-fill ${fill ? "checked" : ""}> Fill an area</label><label><input type="checkbox" data-lasting ${lasting ? "checked" : ""}> Stays until something changes it</label><p>Click or drag on the scene. Painting a square with the same material clears it.</p></section>
+        <section data-section="surfaces"><div class="pf2e-elements-grid">${surfaces}<button type="button" data-pick="surface" data-value="" ${tooltip({ title: "Erase", lines: ["Clears the surface from the squares you click or drag over."] })}>Erase</button></div><label ${tooltip({ title: "Fill an area", lines: ["Drag from one corner to the other to fill the rectangle between them. Off: a drag paints only the squares it crosses."] })}><input type="checkbox" data-fill ${fill ? "checked" : ""}> Fill an area</label><label ${tooltip({ title: "Mix with what's there", lines: ["Painting a surface onto another makes what the two make together, as their elements would: burning on a gale makes an ember cloud, water on burning puts it out. Off: the new surface covers the old one."] })}><input type="checkbox" data-mix ${mix ? "checked" : ""}> Mix with what's there</label><label><input type="checkbox" data-lasting ${lasting ? "checked" : ""}> Stays until something changes it</label><p>Click or drag on the scene. Painting a square with the same material clears it.</p></section>
         <section data-section="objects" hidden><label ${tooltip({ title: "Level", lines: ["Sets a placed object's burst damage and save DC. It starts at your party's level."] })}>Level <input type="number" min="1" max="20" data-object-level value="${objectLevel}"></label><div class="pf2e-elements-grid">${objects}</div><p>Click on the scene to place one. Each bursts when destroyed or when the right element reaches it.</p></section>
         <section data-section="weather" hidden><label ${tooltip({ title: "Elemental weather", lines: ["Each kind is described under the menu once it's picked."] })}>Elemental weather <select data-storm><option value="">None</option>${storms}</select></label><p class="pf2e-elements-note" data-storm-info></p><label>Strikes each round <input type="number" min="1" max="20" data-count value="${stormOf(scene)?.count ?? 2}"></label><p>Each new round, marked squares under the sky are hit, and new ones are marked for the next.</p><label ${tooltip({ title: "Starting ground", lines: ["Scatters surfaces over the bare squares right away, for the fight about to start. Each click adds more."] })}>Starting ground <select data-scatter>${Object.entries(STARTING_GROUND).map(([key, entry]) => `<option value="${key}">${entry.label}</option>`).join("")}</select></label><button type="button" data-scatter-go>Scatter it</button></section>
         <section data-section="fields" hidden><label ${tooltip({ title: "Whole scene", lines: ["Puts a field over the entire scene. A marked field takes over inside its own squares."] })}>Whole scene <select data-scene-field><option value="">None</option>${whole}</select></label><p class="pf2e-elements-note" data-field-info></p><div class="pf2e-elements-grid">${fields}<button type="button" data-pick="field" data-value="" ${tooltip({ title: "Erase field", lines: ["Clears a marked field from the squares you click or drag over."] })}>Erase field</button></div><label ${tooltip({ title: "Fill an area", lines: ["Drag from one corner to the other to fill the rectangle between them. Off: a drag paints only the squares it crosses."] })}><input type="checkbox" data-fill ${fill ? "checked" : ""}> Fill an area</label><p>Or pick one and paint a marked area, which takes over from the whole-scene field inside it. A square holds one field. Inside, that element hits harder and hurts less, and what beats it hurts more.</p><label>Cycle through (elements, commas) <input type="text" data-cycle value="${cycle?.elements?.join(", ") ?? ""}"></label><label>Every (rounds) <input type="number" min="1" data-every value="${cycle?.every ?? 2}"></label></section>
@@ -151,6 +166,7 @@ export function openPaint() {
         }));
         root.querySelector("[data-lasting]").addEventListener("change", (event) => { lasting = event.target.checked; });
         // (One choice for surfaces and fields: both boxes show it.)
+        root.querySelector("[data-mix]").addEventListener("change", (event) => { mix = event.target.checked; });
         root.querySelectorAll("[data-fill]").forEach((box) => box.addEventListener("change", (event) => {
             fill = event.target.checked;
             root.querySelectorAll("[data-fill]").forEach((other) => { other.checked = fill; });

@@ -4,7 +4,7 @@ This Foundry VTT module for PF2e makes the battlefield react to elements. Everyt
 
 ## Surfaces
 
-Open **Elements** from the token tools, pick a surface, and click or drag on the scene. Wood, stone and metal floors are a layer of their own, so water, oil or fire can lie on a floor; a reaction that changes the floor, like fire lighting wood, takes it away. On a scene with levels, each level has its own surfaces and fields, and the weather falls on the top level. Tick **Fill an area** to drag a rectangle from corner to corner and fill it, for a surface or a field. Hovering over a choice says what it does. Touching squares of one material count as one body.
+Open **Elements** from the token tools, pick a surface, and click or drag on the scene. Wood, stone and metal floors are a layer of their own, so water, oil or fire can lie on a floor; a reaction that changes the floor, like fire lighting wood, takes it away. On a scene with levels, each level has its own surfaces and fields, and the weather falls on the top level. Tick **Fill an area** to drag a rectangle from corner to corner and fill it, for a surface or a field. **Mix with what's there** (on by default) makes painting a surface onto another give what the two make together, as their elements would: burning on a gale makes an ember cloud, water on burning puts it out. Untick it to cover what's there instead. Hovering over a choice says what it does. Touching squares of one material count as one body.
 
 Hovering over a square says what's on it: its surface or field, its rules, its traits and what elements do to it. Each client can turn this off in the module's settings.
 
@@ -124,7 +124,7 @@ An area effect's card offers to leave its element's surface: Sow for wood and pl
 
 ## Objects
 
-**Objects** has a barrel and something natural for each of 15 elements, like an oil barrel and a pitch pine, or a poison barrel and a choke fungus. Each is a PF2e hazard with real Hardness and Hit Points (Hardness 5 and 20 HP, or Hardness 10 and 40 HP for stone), so ordinary hits rarely break one. The right element bursts it every time, even for 1 damage: basic Reflex for those nearby, and it leaves its surface. Set its level in the Objects tab, which starts at your party's: its damage and DC follow that level, so a burst catching 2 creatures rates about as a typical spell of that level in the Combat Simulator's scale, and one catching 3 does better. A burst can set off the next object.
+**Objects** has a barrel and something natural for each of 15 elements, like an oil barrel and a pitch pine, or a poison barrel and a choke fungus. Each is a PF2e hazard with real Hardness and Hit Points (Hardness 5 and 20 HP, or Hardness 10 and 40 HP for stone), so ordinary hits rarely break one. The right element bursts it every time, even for 1 damage, and so does reaching 0 Hit Points, however that happens: its surface goes down at once, the object is gone, and what it reaches that it sets off bursts too. A card follows for the basic Reflex save of those nearby and its damage. Set its level in the Objects tab, which starts at your party's: its damage and DC follow that level, so a burst catching 2 creatures rates about as a typical spell of that level in the Combat Simulator's scale, and one catching 3 does better. A burst can set off the next object.
 
 ## Elemental weather
 
