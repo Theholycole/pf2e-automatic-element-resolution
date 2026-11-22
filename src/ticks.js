@@ -1,8 +1,8 @@
 // What a round does to the ground: squares age; fire burns out, puddles dry and steam fades when their time is up; fire catches on fuel next
 // to it. All homebrew, and all the numbers are the world's settings. Pure: the d20 comes from the caller.
 
-import { SURFACE_REACTIONS } from "./reactions.js";
-import { SURFACES, movedSquares, squareKey, squareOf } from "./surfaces.js";
+import { SURFACE_REACTIONS, mixOf } from "./reactions.js";
+import { SURFACES, layerOf, movedSquares, squareKey, squareOf } from "./surfaces.js";
 
 export const DEFAULT_LIVES = { water: 10, steam: 2, burning: 3, embers: 3, toxic: 3, miasma: 3, frostfog: 3, dust: 3, gale: 3, twister: 3 };
 export const SPREAD_DC = 11;
@@ -59,7 +59,20 @@ export function tickSurfaces(surfaces, { lives = DEFAULT_LIVES, spreadDC = SPREA
             const beside = neighbours(key).filter((other) => burning.includes(other));
             return beside.some(() => d20() >= (SURFACES[material].catches ?? spreadDC));
         });
-        if (caught.length) changes.push({ material, to: "burning", keys: caught, words: `Fire spreads to ${SURFACES[material].label.toLowerCase()} (${countOf(caught)}).` });
+        if (!caught.length) continue;
+        // (Fire reaching a square with something on top that it mixes with, like a gale over a wood floor, makes that mix: an ember cloud. What
+        // burned under it goes.)
+        const mixed = new Set();
+        for (const over of surfaces.filter((surface) => surface.material !== material && surface.material !== "burning" && layerOf(surface.material) === "top")) {
+            const made = mixOf("burning", over.material);
+            const here = caught.filter((key) => !mixed.has(key) && over.squares.includes(key));
+            if (made === undefined || !here.length) continue;
+            here.forEach((key) => mixed.add(key));
+            changes.push({ material: over.material, to: made, keys: here, words: `Fire spreads into the ${SURFACES[over.material].label.toLowerCase()}, making ${made ? SURFACES[made].label.toLowerCase() : "nothing"} (${countOf(here)}).` });
+            if (layerOf(material) === "floor") changes.push({ material, to: null, keys: here, words: "" });
+        }
+        const plain = caught.filter((key) => !mixed.has(key));
+        if (plain.length) changes.push({ material, to: "burning", keys: plain, words: `Fire spreads to ${SURFACES[material].label.toLowerCase()} (${countOf(plain)}).` });
     }
     if (rain) changes.push(...weatherChanges(surfaces, "water", wet));
     if (freezing) changes.push(...weatherChanges(surfaces, "cold", (key) => freezing.has(key)));

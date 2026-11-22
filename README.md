@@ -80,7 +80,7 @@ Painting oil where a creature stands gives it a card: Reflex or Acrobatics, or f
 When a combat's round ends, the GM gets one card for what the ground does:
 
 - Fire burns out after 3 rounds, puddles dry after 10, and steam fades after 2.
-- Each burning square has a DC 11 flat check to catch each square of oil or plants next to it.
+- Each burning square has a DC 11 flat check to catch each square of oil or plants next to it. Fire spreading into a square with something on top that it mixes with makes that mix instead, like a gale over a wood floor becoming an ember cloud.
 
 Tick **Stays until something changes it** when painting something permanent, like a stream, and it won't run out. The numbers are world settings. Time only passes in combat.
 

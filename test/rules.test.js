@@ -674,3 +674,11 @@ test("mixing painted surfaces: what the two make together", () => {
     assert.equal(mixOf("water", "metal"), undefined, "lightning through metal isn't a mix");
     assert.equal(mixOf("sand", "mud"), undefined, "nothing to make: it just covers");
 });
+
+test("fire spreading into a gale over a wood floor makes an ember cloud", () => {
+    const surfaces = [{ id: "b", material: "burning", squares: ["0,0"], ages: {} }, { id: "f", material: "woodfloor", squares: ["1,0", "2,0"], ages: {} }, { id: "g", material: "gale", squares: ["1,0"], ages: {} }];
+    const { changes } = tickSurfaces(surfaces, { lives: {}, spreadDC: 11, d20: () => 20 });
+    assert.deepEqual(changes.find((change) => change.material === "gale"), { material: "gale", to: "embers", keys: ["1,0"], words: "Fire spreads into the gale, making ember cloud (1 square)." });
+    assert.deepEqual(changes.find((change) => change.material === "woodfloor" && change.to === null)?.keys, ["1,0"], "the floor under it burned");
+    assert.equal(changes.some((change) => change.to === "burning" && change.keys.includes("1,0")), false);
+});
