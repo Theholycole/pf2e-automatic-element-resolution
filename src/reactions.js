@@ -1,7 +1,7 @@
 // What happens when an element touches a surface or a creature: the reaction table, and the plan for a card. All of it is homebrew; the
 // comments name the official text a row leans on. Pure: the Foundry side reads the world into plain data and carries out the plan.
 
-import { SURFACES, bodyFrom, burstSquares, layerOf, movedSquares, onTop, touches } from "./surfaces.js";
+import { SURFACES, bodyFrom, burstSquares, exposedSurfaces, layerOf, movedSquares, onTop, touches } from "./surfaces.js";
 import { SURFACE_ELEMENTS, breaksSurface } from "./matchups.js";
 
 export const DEFAULTS = { conductFraction: 0.5, conductReach: 30 };
@@ -159,17 +159,17 @@ const titled = (template, words) => template.replace(/\{(\w+)\}/g, (_, key) => w
 // event: { elements, contact: [square keys], surfaces: [{ id, material, squares }], creatures: [{ id, squares, elevation, metalArmor }],
 // direct: [creature ids already hit by the effect], dc, hazardFormula, settings }
 export function surfacePlans(event) {
-    const { elements = [], contact = [], surfaces = [], creatures = [], direct = [], dc = null, hazardFormula = null, settings = {}, local = false, source = null } = event;
+    const { elements = [], contact = [], surfaces: layers = [], creatures = [], direct = [], dc = null, hazardFormula = null, settings = {}, local = false, source = null } = event;
+    const surfaces = exposedSurfaces(layers);
+    // One secondary hit per creature even across multiple struck conductors.
+    const conducted = new Set();
     const { conductFraction, conductReach } = { ...DEFAULTS, ...settings };
     const plans = [];
     for (const { element, amount } of elements) {
         for (const reaction of SURFACE_REACTIONS.filter((row) => row.element === element)) {
             if (local && reaction.notTrail) continue;
             for (const material of reaction.surfaces) {
-                // (Fixed ground, like a lake from the environment module, conducts but doesn't change.)
-                // (A floor under something else is covered: water on a wood floor boils, and the floor under it doesn't burn. A cloud covers nothing.)
-                const covered = layerOf(material) === "floor" ? new Set(onTop(surfaces).filter((surface) => !SURFACES[surface.material]?.cloud).flatMap((surface) => surface.squares)) : new Set();
-                const squares = surfaces.filter((surface) => surface.material === material && (reaction.conduct || !surface.fixed)).flatMap((surface) => surface.squares).filter((key) => !covered.has(key));
+                const squares = surfaces.filter((surface) => surface.material === material && (reaction.conduct || !surface.fixed)).flatMap((surface) => surface.squares);
                 const reach = reaction.conduct ? conductReach : Infinity;
                 const body = bodyFrom(contact, squares, reach);
                 if (!body.size) continue;
@@ -180,13 +180,14 @@ export function surfacePlans(event) {
                 const keys = onlyTouched ? reached.filter((key) => contact.includes(key)) : reached;
                 if (!keys.length) continue;
                 const whole = keys;
-                const inBody = creatures.filter((creature) => !direct.includes(creature.id) && touches(creature, whole, { cloud: SURFACES[material]?.cloud }));
+                const inBody = creatures.filter((creature) => !(reaction.conduct && conducted.has(creature.id)) && !direct.includes(creature.id) && touches(creature, whole, { cloud: SURFACES[material]?.cloud }));
                 const plan = { key: reaction.key, element, material, title: titled(reaction.title, { surface: SURFACES[material]?.label.toLowerCase() ?? material }), squares: keys, to: reaction.to, targets: [], damage: [], check: null, degrees: {}, notes: [] };
                 if (reaction.conduct) {
                     if (!(amount > 0)) continue;
                     const share = Math.floor(amount * conductFraction);
                     if (share < 1 || !inBody.length) continue;
                     plan.targets = inBody.map((creature) => creature.id);
+                    for (const id of plan.targets) conducted.add(id);
                     plan.damage = [{ amount: share, type: element }];
                     plan.check = { statistic: "reflex", basic: true, dc };
                     plan.penalties = Object.fromEntries(inBody.filter((creature) => creature.metalArmor).map((creature) => [creature.id, { value: -1, label: "Metal armor" }]));

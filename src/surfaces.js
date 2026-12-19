@@ -96,6 +96,25 @@ export const movedSquares = (keys, dx, dy) => keys.map((key) => {
 // so oil can lie on a wood table on a stone floor. Painting replaces only what's on the same layer.
 export const FURNITURE = new Set(["woodfurniture", "stonefurniture", "metalfurniture"]);
 export const layerOf = (material) => (SURFACES[material]?.floor ? "floor" : FURNITURE.has(material) ? "furniture" : "top");
+// Resolve contact square by square. A cloud can react alongside the solid beneath it.
+export function exposedSurfaces(surfaces) {
+    const coated = new Set(), coveredFloor = new Set();
+    for (const { material, squares } of surfaces) {
+        const layer = layerOf(material);
+        if (layer === "floor" || SURFACES[material]?.cloud) continue;
+        for (const key of squares) {
+            coveredFloor.add(key);
+            if (layer === "top") coated.add(key);
+        }
+    }
+    return surfaces.map((surface) => {
+        const layer = layerOf(surface.material);
+        if (layer === "top") return surface;
+        const cover = layer === "floor" ? coveredFloor : coated;
+        return { ...surface, squares: surface.squares.filter((key) => !cover.has(key)) };
+    }).filter((surface) => surface.squares.length);
+}
+
 // What's over the floor: furniture and the top.
 export const onTop = (surfaces) => surfaces.filter((surface) => layerOf(surface.material) !== "floor");
 export const LAYER_ORDER = ["floor", "furniture", "top"];

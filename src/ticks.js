@@ -2,7 +2,7 @@
 // to it. All homebrew, and all the numbers are the world's settings. Pure: the d20 comes from the caller.
 
 import { SURFACE_REACTIONS, mixOf } from "./reactions.js";
-import { SURFACES, layerOf, movedSquares, squareKey, squareOf } from "./surfaces.js";
+import { SURFACES, exposedSurfaces, layerOf, movedSquares, squareKey, squareOf } from "./surfaces.js";
 
 export const DEFAULT_LIVES = { water: 10, steam: 2, burning: 3, embers: 3, toxic: 3, miasma: 3, frostfog: 3, dust: 3, gale: 3, twister: 3 };
 export const SPREAD_DC = 11;
@@ -104,9 +104,10 @@ export function tickSurfaces(surfaces, { lives = DEFAULT_LIVES, spreadDC = SPREA
         }
         changes.push({ material: "burning", to: null, keys: out, words: `The rain puts out the fire (${countOf(out)}).` });
     }
+    const exposed = exposedSurfaces(after);
     // (One flat check per burning square beside it, until one catches.)
-    const burning = surfaces.filter((surface) => surface.material === "burning").flatMap((surface) => surface.squares).filter((key) => !wet(key));
-    for (const { material, squares } of surfaces.filter((surface) => SURFACES[surface.material]?.flammable)) {
+    const burning = exposed.filter((surface) => surface.material === "burning").flatMap((surface) => surface.squares).filter((key) => !wet(key));
+    for (const { material, squares } of exposed.filter((surface) => SURFACES[surface.material]?.flammable)) {
         const caught = squares.filter((key) => !wet(key)).filter((key) => {
             const beside = neighbours(key).filter((other) => burning.includes(other));
             return beside.some(() => d20() >= (SURFACES[material].catches ?? spreadDC));
@@ -115,13 +116,13 @@ export function tickSurfaces(surfaces, { lives = DEFAULT_LIVES, spreadDC = SPREA
         // (Fire reaching a square with something on top that it mixes with, like a gale over a wood floor, makes that mix: an ember cloud. What
         // burned under it goes.)
         const mixed = new Set();
-        for (const over of surfaces.filter((surface) => surface.material !== material && surface.material !== "burning" && layerOf(surface.material) === "top")) {
+        for (const over of exposed.filter((surface) => surface.material !== material && surface.material !== "burning" && layerOf(surface.material) === "top")) {
             const made = mixOf("burning", over.material);
             const here = caught.filter((key) => !mixed.has(key) && over.squares.includes(key));
             if (made === undefined || !here.length) continue;
             here.forEach((key) => mixed.add(key));
             changes.push({ material: over.material, to: made, keys: here, words: `Fire spreads into the ${SURFACES[over.material].label.toLowerCase()}, making ${made ? SURFACES[made].label.toLowerCase() : "nothing"} (${countOf(here)}).` });
-            if (layerOf(material) === "floor") changes.push({ material, to: null, keys: here, words: "" });
+            if (layerOf(material) !== "top") changes.push({ material, to: null, keys: here, words: "" });
         }
         const plain = caught.filter((key) => !mixed.has(key));
         if (plain.length) changes.push({ material, to: "burning", keys: plain, words: `Fire spreads to ${SURFACES[material].label.toLowerCase()} (${countOf(plain)}).` });

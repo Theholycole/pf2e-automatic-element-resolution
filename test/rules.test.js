@@ -323,11 +323,11 @@ test("the sky: a walled square isn't reachable from the edge, and a gap lets it 
 });
 
 test("rain by square: fires under the sky go out, indoor ones burn on and can still spread", () => {
-    const surfaces = [{ material: "burning", squares: ["0,0", "5,5"], ages: { "0,0": 9, "5,5": 9 } }, { material: "plants", squares: ["1,0", "6,5"] }];
+    const surfaces = [{ material: "burning", squares: ["0,0", "5,5", "9,9"], ages: { "0,0": 9, "5,5": 9 } }, { material: "plants", squares: ["1,0", "6,5", "10,9"] }];
     const { changes } = tickSurfaces(surfaces, { lives: { burning: 3 }, d20: () => 20, rain: new Set(["0,0", "1,0"]) });
     assert.deepEqual(changes.find((change) => change.words.startsWith("The rain")).keys, ["0,0"]);
     assert.deepEqual(changes.find((change) => change.words.startsWith("Fire burns")).keys, ["5,5"]);
-    assert.deepEqual(changes.find((change) => change.to === "burning").keys, ["6,5"]);
+    assert.deepEqual(changes.find((change) => change.to === "burning").keys, ["10,9"]);
 });
 
 test("Grease on those standing there: the better save, or prone", () => {
