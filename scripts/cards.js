@@ -193,11 +193,12 @@ export async function onCardRequest(message) {
     await message.delete();
 }
 
+// (Every card in the chat log, not only the latest: a burst's two halves stay linked however much is said in between, and after a reload.)
 // The other cards of a group, given the same change (the GMs' half of a burst card is claimed with it). Only from inside the group's queue, which
 // they share: so written at once, never queued behind the work that calls this.
 async function markGroup(group, change, except = null) {
     if (!group) return;
-    for (const other of game.messages.contents.slice(-60)) {
+    for (const other of game.messages.contents) {
         const state = cardOf(other);
         if (state?.group === group && other.id !== except) await writeState(other, { ...state, ...change });
     }
@@ -205,7 +206,7 @@ async function markGroup(group, change, except = null) {
 
 // Cards waiting to burst an object that has now burst through something else: they say so and do nothing.
 export async function retireBursts(scene, tokenId, winner = null) {
-    for (const other of game.messages.contents.slice(-60)) {
+    for (const other of game.messages.contents) {
         const state = cardOf(other);
         if (!state || state.sceneId !== scene.id || state.burstToken !== tokenId || state.done || state.claimed || (winner && state.group === winner)) continue;
         await onCardQueue(other, async (card) => {

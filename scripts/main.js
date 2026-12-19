@@ -41,9 +41,15 @@ Hooks.on("createChatMessage", safely(async (message) => {
 // (The open sky changes with the walls, the regions and the scene's size.)
 // (Only roofs matter among regions: a Suppress Weather behavior. The module's own surfaces change every round and don't touch the sky.)
 const roofed = (region) => [...(region?.behaviors ?? [])].some((behavior) => behavior.type === "suppressWeather");
-for (const hook of ["createWall", "updateWall", "deleteWall"]) Hooks.on(hook, (wall) => forgetSky(wall.parent));
-for (const hook of ["createRegion", "updateRegion", "deleteRegion"]) Hooks.on(hook, (region) => roofed(region) && forgetSky(region.parent));
-for (const hook of ["createRegionBehavior", "updateRegionBehavior", "deleteRegionBehavior"]) Hooks.on(hook, (behavior) => behavior.type === "suppressWeather" && forgetSky(behavior.parent?.parent));
+// (Shelter changed, a door opened or a roof added: the sky is worked out again, and the rain's Wet follows.)
+const reshelter = (scene) => {
+    if (!scene) return;
+    forgetSky(scene);
+    if (isActiveGM()) syncRain(scene).catch((error) => console.error(`${MODULE_ID} |`, error));
+};
+for (const hook of ["createWall", "updateWall", "deleteWall"]) Hooks.on(hook, (wall) => reshelter(wall.parent));
+for (const hook of ["createRegion", "updateRegion", "deleteRegion"]) Hooks.on(hook, (region) => roofed(region) && reshelter(region.parent));
+for (const hook of ["createRegionBehavior", "updateRegionBehavior", "deleteRegionBehavior"]) Hooks.on(hook, (behavior) => behavior.type === "suppressWeather" && reshelter(behavior.parent?.parent));
 Hooks.on("updateScene", (scene, change) => ["width", "height", "grid", "padding", "levels"].some((key) => key in (change ?? {})) && forgetSky(scene));
 Hooks.on("canvasReady", () => forgetSky());
 Hooks.on("preCreateChatMessage", (message) => { try { hushDamage(message); } catch (error) { console.error(`${MODULE_ID} |`, error); } });
@@ -55,6 +61,8 @@ Hooks.on("updateCombat", safely(stormTurn));
 Hooks.on("updateActor", safely(onObjectHurt));
 Hooks.on("updateCombat", safely(healingGroundTurn));
 Hooks.on("moveToken", safely(onTokenMoved));
+// (In or out of shelter, or up or down a floor: the rain's Wet follows at once, from the sky already worked out.)
+Hooks.on("moveToken", safely((token) => isActiveGM() && syncRain(token.parent)));
 Hooks.on("moveToken", safely((token) => releaseFromIce(token.parent)));
 Hooks.on("updateRegion", safely((region) => releaseFromIce(region.parent)));
 Hooks.on("deleteRegion", safely((region) => releaseFromIce(region.parent)));

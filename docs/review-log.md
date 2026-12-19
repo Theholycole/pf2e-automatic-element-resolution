@@ -59,3 +59,20 @@ Changes made from reviews, what each one taught, and the test that keeps it fixe
 **Wind (7):** clouds expire first; only survivors move, keeping their age; two meeting keep the younger; off the map is gone. *Test:* "wind (review 12-19)…".
 
 **Limned (8):** only Concealed is removed. Hidden stays (cover still hides), and the GMs get a note to check it. *Live check only.*
+
+## Milestone 3 (Astra's m2 review: 5 findings; initial finding 9; furniture layer)
+
+**Wind never deletes what it blows onto.** Furniture is now its own layer (floor, furniture, top), so a cloud lies over a table. A cloud only moves onto a square with nothing else on top; blocked, it stays put (resolved to a fixpoint, so a cloud moving out lets the one behind move in). Onto the same cloud's lasting square, it joins it.
+- *Tests:* "wind onto something…".
+
+**One cloud, one result.** tickSurfaces runs in a fixed order: age and expire, then wind moves the survivors with their ages, then rain and cold act on what's left where it is now. Freezing also reads the post-expiry state.
+- *Lesson:* every weather step after the first must read the state the earlier steps produced, never the round's opening snapshot.
+- *Test:* "rain and wind on an ember cloud…".
+
+**The sky uses the top floor's walls.** Foundry's testCollision defaults to the viewed Level, so the top Level document is passed. *Test:* "the sky is tested against the top floor's walls…".
+
+**Wet follows movement and shelter.** moveToken, wall changes (doors) and Suppress Weather region or behaviour changes re-run syncRain from the cached sky. *Live check.*
+
+**Linked cards past 60 messages.** Group and competing-preview lookups scan the whole chat log, so links survive chatter and reloads. *Test:* "a mixed burst stays linked past 60 chat messages…".
+
+**Inline spell areas (9).** With only an item UUID, traits, slug and name come from the item. A shape with neither does nothing. *Test:* "spell areas (review 12-19, finding 9)…".

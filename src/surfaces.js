@@ -92,9 +92,13 @@ export const movedSquares = (keys, dx, dy) => keys.map((key) => {
     return squareKey(column + dx, row + dy);
 });
 
-// A floor is its own layer: water can lie on a wood floor. Everything else shares the layer above it.
-export const layerOf = (material) => (SURFACES[material]?.floor ? "floor" : "top");
-export const onTop = (surfaces) => surfaces.filter((surface) => layerOf(surface.material) === "top");
+// Three layers, each removable on its own: the floor (wood, stone, metal), furniture standing on it, and the top (liquids, plants, fire, clouds...),
+// so oil can lie on a wood table on a stone floor. Painting replaces only what's on the same layer.
+export const FURNITURE = new Set(["woodfurniture", "stonefurniture", "metalfurniture"]);
+export const layerOf = (material) => (SURFACES[material]?.floor ? "floor" : FURNITURE.has(material) ? "furniture" : "top");
+// What's over the floor: furniture and the top.
+export const onTop = (surfaces) => surfaces.filter((surface) => layerOf(surface.material) !== "floor");
+export const LAYER_ORDER = ["floor", "furniture", "top"];
 
 export const squareKey = (column, row) => `${column},${row}`;
 export const squareOf = (key) => key.split(",").map(Number);

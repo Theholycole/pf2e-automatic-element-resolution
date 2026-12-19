@@ -720,3 +720,29 @@ test("wind (review 12-19): an expiring cloud fades and isn't carried; survivors 
     const meet = tickSurfaces([{ id: "t", material: "toxic", squares: ["0,0", "1,0"], ages: { "0,0": 2, "1,0": 0 } }], { lives: { toxic: 9 }, wind: { dx: 1, dy: 0 } });
     assert.deepEqual(meet.changes.find((change) => change.to === "toxic").ages, { "1,0": 3, "2,0": 1 });
 });
+
+// Milestone 2 review (Astra, 12-19): wind never deletes what it blows onto; one cloud, one result under rain.
+test("wind onto something: furniture (its own layer) stays and the cloud lies over it; oil or a parked cloud blocks it, and it stays put", () => {
+    const wind = { dx: 1, dy: 0 };
+    const onTable = tickSurfaces([{ id: "s", material: "steam", squares: ["1,1"], ages: {} }, { id: "t", material: "woodfurniture", squares: ["2,1"], ages: {}, lasting: ["2,1"] }], { lives: { steam: 3 }, wind });
+    assert.ok(!onTable.changes.some((change) => change.material === "woodfurniture"), "the table isn't touched");
+    assert.deepEqual(onTable.changes.find((change) => change.to === "steam").keys, ["2,1"]);
+    for (const blocker of [{ id: "o", material: "oil", squares: ["2,1"], ages: {} }, { id: "p", material: "toxic", squares: ["2,1"], ages: {}, lasting: ["2,1"] }]) {
+        const { changes } = tickSurfaces([{ id: "s", material: "steam", squares: ["1,1"], ages: {} }, blocker], { lives: { steam: 3, toxic: 3 }, wind });
+        assert.ok(!changes.some((change) => change.material === "steam" || change.to === "steam"), `steam stays put beside ${blocker.material}`);
+        assert.ok(!changes.some((change) => change.material === blocker.material && change.to === null), `${blocker.material} isn't removed`);
+    }
+    // (A chain: a cloud moving out lets the one behind it move in.)
+    const chain = tickSurfaces([{ id: "a", material: "steam", squares: ["1,1"], ages: {} }, { id: "b", material: "toxic", squares: ["2,1"], ages: {} }], { lives: { steam: 3, toxic: 3 }, wind });
+    assert.deepEqual(chain.changes.filter((change) => change.to).map((change) => [change.to, change.keys]), [["steam", ["2,1"]], ["toxic", ["3,1"]]]);
+});
+
+test("rain and wind on an ember cloud: one result where it ends up; an expiring one leaves nothing", () => {
+    const embers = (ages = {}) => [{ id: "e", material: "embers", squares: ["1,1"], ages }];
+    const wind = { dx: 1, dy: 0 };
+    const final = (changes) => changes.filter((change) => change.to).map((change) => [change.to, change.keys]);
+    assert.deepEqual(final(tickSurfaces(embers(), { lives: { embers: 3 }, wind, rain: true }).changes), [["embers", ["2,1"]], ["steam", ["2,1"]]], "rain everywhere: steam where it went, nothing behind");
+    assert.deepEqual(final(tickSurfaces(embers({ "1,1": 2 }), { lives: { embers: 3 }, wind, rain: true }).changes), [], "expired: no steam");
+    assert.deepEqual(final(tickSurfaces(embers(), { lives: { embers: 3 }, wind, rain: new Set(["1,1"]) }).changes), [["embers", ["2,1"]]], "blown out of the rain: still embers");
+    assert.deepEqual(final(tickSurfaces(embers(), { lives: { embers: 3 }, wind, rain: new Set(["2,1"]) }).changes), [["embers", ["2,1"]], ["steam", ["2,1"]]], "blown into the rain: steam there");
+});

@@ -561,3 +561,42 @@ test("legacy Light split per floor: each floor keeps its lights, on its own floo
     const lights = scene.lights.map((each) => [each.flags[MOD].square, [...each.levels].join(","), each.elevation]).sort();
     assert.deepEqual(lights, [["1,1", "roof", 15], ["2,1", "base", 0], ["2,1", "roof", 15]]);
 });
+
+test("spell areas (review 12-19, finding 9): an inline area with only the item still resolves from the item's traits; a bare shape does nothing", { skip }, async () => {
+    const { scene, cards } = world();
+    addToken(scene, "Barrel", "base", { object: "fire-barrel" });
+    const item = { uuid: "Item.fireball", name: "Fireball", slug: "fireball", system: { traits: { value: ["fire", "evocation"] } }, actor: null };
+    const lookup = globalThis.fromUuid;
+    globalThis.fromUuid = async (uuid) => (uuid === item.uuid ? item : lookup(uuid));
+    const area = (id, origin) => ({ id, parent: scene, levels: new Set(["base"]), bounds: { x: 100, y: 100, right: 200, bottom: 200 }, testPoint: () => true, flags: { pf2e: { areaShape: "burst", ...(origin ? { origin } : {}) } } });
+    await M.onRegionCreated(area("bare", null));
+    assert.equal(cards().length, 0, "a shape alone: nothing");
+    await M.onRegionCreated(area("inline", { uuid: item.uuid }));
+    assert.ok(cards().some((message) => M.cardOf(message).burstToken === "Barrel"), "the item's fire trait finds the barrel");
+    globalThis.fromUuid = lookup;
+});
+
+test("the sky is tested against the top floor's walls, whichever floor is in view (review m2)", { skip }, async () => {
+    const { scene } = world();
+    scene.walls.push({ id: "w" });
+    const seen = new Set();
+    const test0 = CONFIG.Canvas.polygonBackends.move.testCollision;
+    CONFIG.Canvas.polygonBackends.move.testCollision = (a, b, config) => { seen.add(config.level?.id ?? "none"); return false; };
+    M.env.forgetSky();
+    M.env.skySquares(scene);
+    CONFIG.Canvas.polygonBackends.move.testCollision = test0;
+    assert.deepEqual([...seen], ["roof"]);
+});
+
+test("a mixed burst stays linked past 60 chat messages: the late half doesn't paint again (review m2)", { skip }, async () => {
+    const b = await mixedBurst("F");
+    for (let i = 0; i < 70; i++) await ChatMessage.create({ content: `chatter ${i}` });
+    await save(b.secret, "Secret", "failure");
+    await M.applyCard(b.secret);
+    assert.equal(M.cardOf(b.visible).groundDone, true);
+    await M.paintSquares(b.scene, M.cardOf(b.visible).squares, null, { level: "base" });
+    await save(b.visible, "Hero", "failure");
+    await M.applyCard(b.visible);
+    assert.equal(b.hero.actor.hits, 1);
+    assert.equal(M.surfacesOf(b.scene, "base").length, 0);
+});

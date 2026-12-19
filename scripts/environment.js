@@ -92,7 +92,9 @@ function buildSky(scene) {
         return { x: (column + 0.5) * size, y: (row + 0.5) * size, elevation };
     };
     const walled = canvas?.scene === scene && scene.walls.size > 0;
-    const blocked = (a, b) => CONFIG.Canvas.polygonBackends.move.testCollision(middle(a), middle(b), { type: "move", mode: "any" });
+    // (The walls of the top floor: Foundry would otherwise use the floor in view.)
+    const topLevel = top ? scene.levels.get(top) : null;
+    const blocked = (a, b) => CONFIG.Canvas.polygonBackends.move.testCollision(middle(a), middle(b), { type: "move", mode: "any", ...(topLevel ? { level: topLevel } : {}) });
     const isEdge = (key) => {
         const [column, row] = squareOf(key);
         return column === first || column === last || row === upper || row === lower;

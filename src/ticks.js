@@ -19,9 +19,10 @@ const ENDINGS = { water: "Water dries up", steam: "Steam fades", burning: "Fire 
 // → { ages: { surface id (else material): { key: rounds } }, changes: [{ material, to, keys, words }] }
 // rain: wet precipitation douses flames (GM Core), true or the set of squares it falls on: those that can go out do, and none spread there.
 // It also counts as water there, and freezing as cold.
-// wind: { dx, dy }, clouds drift a square that way: only what's still there after this round's ageing moves, keeping its age; two clouds meeting
-// keep the younger; a cloud blown onto a square that stays put, or off the map (onMap says no), is gone. freezing: a set of squares where standing
-// water freezes. fireLasts: fires don't burn out.
+// wind: { dx, dy }, clouds drift a square that way. The order (review 12-19): squares age and expire first; then the survivors move, keeping their age;
+// then the weather acts on what's left where it now is, so one cloud gives one result. A cloud only moves onto a square with nothing else on top
+// (until clouds have a layer of their own): blocked, it stays put. Two of one cloud meeting keep the younger; blown off the map (onMap says no),
+// it's gone. freezing: a set of squares where standing water freezes. fireLasts: fires don't burn out.
 export function tickSurfaces(surfaces, { lives = DEFAULT_LIVES, spreadDC = SPREAD_DC, d20 = () => 10, rain = false, wind = null, freezing = null, fireLasts = false, onMap = () => true } = {}) {
     const ages = {};
     const changes = [];
@@ -35,25 +36,62 @@ export function tickSurfaces(surfaces, { lives = DEFAULT_LIVES, spreadDC = SPREA
         gone.set(id ?? material, new Set(ended));
         if (ended.length) changes.push({ material, to: null, keys: ended, words: `${ENDINGS[material] ?? `${SURFACES[material]?.label ?? material} fades`} (${countOf(ended)}).` });
     }
-    if (freezing) {
-        const keys = surfaces.filter((surface) => surface.material === "water" && !surface.fixed).flatMap((surface) => surface.squares.filter((key) => freezing.has(key)));
-        if (keys.length) changes.push({ material: "water", to: "ice", keys, words: `The cold freezes the water (${countOf(keys)}).` });
-    }
+    // (What's left after ageing, then after the wind: the weather below acts on this.)
+    let after = surfaces.map((surface) => ({ ...surface, squares: surface.squares.filter((key) => !gone.get(surface.id ?? surface.material).has(key)) }));
     if (wind) {
-        for (const { id, material, squares, lasting = [] } of surfaces.filter((surface) => SURFACES[surface.material]?.drifts)) {
-            const ended = gone.get(id ?? material);
-            const grown = ages[id ?? material];
-            const moving = squares.filter((key) => !lasting.includes(key) && !ended.has(key));
-            if (!moving.length) continue;
-            const landed = new Map();
-            for (const [index, key] of movedSquares(moving, wind.dx, wind.dy).entries()) {
-                if (lasting.includes(key) || !onMap(key)) continue;
-                const age = grown[moving[index]];
-                if (!landed.has(key) || age < landed.get(key)) landed.set(key, age);
+        const drifting = after.filter((surface) => SURFACES[surface.material]?.drifts && !surface.fixed);
+        const blocked = new Set();
+        let plans;
+        // (Until nothing new is blocked: a cloud that can't move stays where it is, and may block another.)
+        for (let pass = 0; pass < 50; pass++) {
+            const moving = new Set(drifting.flatMap((surface) => surface.squares.filter((key) => !(surface.lasting ?? []).includes(key) && !blocked.has(`${surface.material}|${key}`)).map((key) => `${surface.material}|${key}`)));
+            const occupied = new Map();
+            for (const surface of after) if (layerOf(surface.material) === "top") for (const key of surface.squares) if (!moving.has(`${surface.material}|${key}`)) occupied.set(key, surface.material);
+            plans = [];
+            const landedBy = new Map();
+            let fresh = false;
+            for (const surface of drifting) {
+                const from = surface.squares.filter((key) => moving.has(`${surface.material}|${key}`));
+                const to = movedSquares(from, wind.dx, wind.dy);
+                const landed = new Map();
+                const moved = [];
+                for (const [index, key] of to.entries()) {
+                    if (!onMap(key)) {
+                        moved.push(from[index]);
+                        continue;
+                    }
+                    // (Onto the same cloud where it stays for good: it joins it.)
+                    if ((surface.lasting ?? []).includes(key)) {
+                        moved.push(from[index]);
+                        continue;
+                    }
+                    const other = occupied.get(key) ?? landedBy.get(key);
+                    if (other && other !== surface.material) {
+                        blocked.add(`${surface.material}|${from[index]}`);
+                        fresh = true;
+                        continue;
+                    }
+                    const age = ages[surface.id ?? surface.material][from[index]];
+                    if (!landed.has(key) || age < landed.get(key)) landed.set(key, age);
+                    landedBy.set(key, surface.material);
+                    moved.push(from[index]);
+                }
+                plans.push({ surface, moved, landed });
             }
-            changes.push({ material, to: null, keys: moving, words: `The wind carries the ${SURFACES[material].label.toLowerCase()}.` });
-            if (landed.size) changes.push({ material, to: material, keys: [...landed.keys()], ages: Object.fromEntries(landed), words: "" });
+            if (!fresh) break;
         }
+        for (const { surface, moved, landed } of plans) {
+            if (!moved.length) continue;
+            const { material } = surface;
+            changes.push({ material, to: null, keys: moved, words: `The wind carries the ${SURFACES[material].label.toLowerCase()}.` });
+            if (landed.size) changes.push({ material, to: material, keys: [...landed.keys()], ages: Object.fromEntries(landed), words: "" });
+            const left = surface.squares.filter((key) => !moved.includes(key));
+            after = after.map((each) => (each === surface ? { ...each, squares: [...new Set([...left, ...landed.keys()])] } : each));
+        }
+    }
+    if (freezing) {
+        const keys = after.filter((surface) => surface.material === "water" && !surface.fixed).flatMap((surface) => surface.squares.filter((key) => freezing.has(key)));
+        if (keys.length) changes.push({ material: "water", to: "ice", keys, words: `The cold freezes the water (${countOf(keys)}).` });
     }
     const wet = rain === true ? () => true : rain ? (key) => rain.has(key) : () => false;
     const out = surfaces.filter((surface) => surface.material === "burning").flatMap((surface) => surface.squares.filter((key) => wet(key) && !(surface.lasting ?? []).includes(key)));
@@ -88,8 +126,8 @@ export function tickSurfaces(surfaces, { lives = DEFAULT_LIVES, spreadDC = SPREA
         const plain = caught.filter((key) => !mixed.has(key));
         if (plain.length) changes.push({ material, to: "burning", keys: plain, words: `Fire spreads to ${SURFACES[material].label.toLowerCase()} (${countOf(plain)}).` });
     }
-    if (rain) changes.push(...weatherChanges(surfaces, "water", wet));
-    if (freezing) changes.push(...weatherChanges(surfaces, "cold", (key) => freezing.has(key)));
+    if (rain) changes.push(...weatherChanges(after, "water", wet));
+    if (freezing) changes.push(...weatherChanges(after, "cold", (key) => freezing.has(key)));
     return { ages, changes };
 }
 

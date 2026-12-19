@@ -80,13 +80,17 @@ export async function onRegionCreated(region) {
     const size = scene.grid.size;
     // (The floor the area was placed on: its own, if it names exactly one; else the caster's; else nobody can say, and nothing happens on its own.)
     const item = origin.uuid ? await fromUuid(origin.uuid).catch(() => null) : null;
+    // (An inline area link carries only the item: its traits and slug come from the item then. A shape with neither does nothing.)
+    const traits = origin.traits?.length ? origin.traits : [...(item?.system?.traits?.value ?? [])];
+    const slug = origin.slug ?? item?.slug ?? null;
+    const name = origin.name ?? item?.name;
     let level = null;
     if (hasLevels(scene)) {
         const own = [...(region.levels ?? [])].filter((id) => scene.levels.has(id));
         const caster = item?.actor?.getActiveTokens?.(false, true)?.find((token) => token.parent === scene);
         level = own.length === 1 ? own[0] : caster ? levelOf(scene, caster) : null;
         if (!level) {
-            if (elementsFrom({ traits: origin.traits ?? [] }).length || origin.slug === "grease") await ChatMessage.create({ speaker: { alias: "Elements" }, whisper: gmIds(), content: `<div class="pf2e-elements-card"><p>${escapeHTML(origin.name ?? "An area")} wasn't placed on one floor, so the ground under it isn't changed on its own. Paint it from the Elements window on the floor you mean.</p></div>` });
+            if (elementsFrom({ traits }).length || slug === "grease") await ChatMessage.create({ speaker: { alias: "Elements" }, whisper: gmIds(), content: `<div class="pf2e-elements-card"><p>${escapeHTML(name ?? "An area")} wasn't placed on one floor, so the ground under it isn't changed on its own. Paint it from the Elements window on the floor you mean.</p></div>` });
             return;
         }
     }
@@ -100,11 +104,11 @@ export async function onRegionCreated(region) {
             }
         }
     }
-    if (origin.slug === "grease") {
+    if (slug === "grease") {
         await paintSquares(scene, contact, "oil", { level });
         await onOilPainted(scene, contact, level);
     }
-    const all = elementsFrom({ traits: origin.traits ?? [] });
+    const all = elementsFrom({ traits });
     if (!all.length) return;
     const dc = dcFrom(item?.actor, item) ?? sceneDC(scene);
     await postOnce(surfacePlans({ source: sourceOf(item?.actor), elements: all, contact, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), dc, hazardFormula: hazardFormula(scene), settings: ruleSettings() }), scene, region.id, level);
@@ -112,7 +116,7 @@ export async function onRegionCreated(region) {
     for (const { token, object } of objectsIn(scene, contact, level)) if (setOff(object, all)) await burstObject(token, object, { confirm: true });
     if (game.settings.get(MODULE_ID, "offerSurfaces")) {
         for (const { element } of all) {
-            const plan = leavePlan(origin.name ?? "The effect", element, contact, surfacesOf(scene, level));
+            const plan = leavePlan(name ?? "The effect", element, contact, surfacesOf(scene, level));
             if (plan) await postOnce([plan], scene, region.id, level);
         }
     }
