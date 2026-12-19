@@ -21,3 +21,9 @@
 .pf2e-elements-hover p { margin: 0.1rem 0; }
 .pf2e-elements-hover-note { opacity: 0.75; font-size: 0.8rem; }
 .pf2e-elements-aim { width: 100%; margin-top: 0.25rem; }
+.pf2e-elements-modes { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-bottom: 0.4rem; }
+.pf2e-elements-modes button { flex: 0 0 auto; width: auto; padding: 0 0.5rem; }
+.pf2e-elements-modes button.active { box-shadow: 0 0 0 2px var(--color-warm-2, #e0602a) inset; }
+.pf2e-elements-shape { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-bottom: 0.25rem; }
+.pf2e-elements-shape label { display: inline-flex; align-items: center; gap: 0.2rem; }
+.pf2e-elements-cancelled header strong { opacity: 0.75; }
