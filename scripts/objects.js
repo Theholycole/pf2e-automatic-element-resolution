@@ -3,7 +3,7 @@
 
 import { MODULE_ID, creatureOf, creaturesOf, levelOf, paintSquares, partyLevel } from "./foundry.js";
 export { partyLevel };
-import { postPlan } from "./cards.js";
+import { postPlan, retireBursts } from "./cards.js";
 import { OBJECTS, burstFormula, burstPlan, setOff } from "../src/objects.js";
 import { levelDC } from "../src/reactions.js";
 import { squareKey, touches } from "../src/surfaces.js";
@@ -43,37 +43,49 @@ export function objectsIn(scene, squares, level = null) {
     return [...scene.tokens].map((token) => ({ token, object: objectOfActor(token.actor) })).filter(({ token, object }) => object && (!level || levelOf(scene, token) === level) && touches(creatureOf(token), squares));
 }
 
-// Its card. Only one for each object, however many things reach it. confirm: a spell's area was only placed (the player may still move it),
-// so nothing happens until the GM's Apply; otherwise (0 Hit Points, damage that landed, a confirmed burst's chain) it goes at once.
-const bursting = new Set();
+// Who has claimed an object's burst: "scene:token" → the group of the card that will burst it, or "now:..." for one that bursts at once. Only one
+// claim ever wins, so one barrel bursts once, however many cards or hits reach it. (On the active GM's client, where everything that bursts runs.)
+const claims = new Map();
+const claimKey = (scene, tokenId) => `${scene?.id}:${tokenId}`;
+
+// A card's claim, before its Apply does anything: { ok } or { ok: false, why }. The object must still be there, where the card found it.
+export function claimBurst(scene, state) {
+    const key = claimKey(scene, state.burstToken);
+    const owner = claims.get(key);
+    if (owner) return owner === state.group ? { ok: true } : { ok: false, why: "It has already burst: this card does nothing." };
+    const token = scene?.tokens.get(state.burstToken);
+    if (!token) return { ok: false, why: "It isn't there any more: this card does nothing." };
+    const moved = state.burstAt && (creatureOf(token).squares.join("|") !== state.burstAt.join("|") || (state.level && levelOf(scene, token) !== state.level));
+    if (moved) return { ok: false, why: "It has been moved since this card: it does nothing. Place the area again." };
+    claims.set(key, state.group);
+    return { ok: true };
+}
+
+// Its card. confirm: a spell's area was only placed (the player may still move it), so nothing happens until the GM's Apply, and only one such
+// card can win. Otherwise (0 Hit Points, damage that landed, a burst's chain) it goes at once, and any card still waiting for it does nothing.
 export async function burstObject(token, object, { confirm = false } = {}) {
-    if (bursting.has(token.uuid)) return;
-    // (A card waiting for Apply doesn't hold it: it can still be destroyed meanwhile.)
-    if (!confirm) {
-        bursting.add(token.uuid);
-        setTimeout(() => bursting.delete(token.uuid), 10000);
-    }
     const scene = token.parent;
+    const key = claimKey(scene, token.id);
+    if (claims.has(key)) return;
     const floor = levelOf(scene, token);
     const creatures = creaturesOf(scene, floor).filter((creature) => !objectOfActor(scene.tokens.get(creature.id)?.actor));
     // (Placed before objects had levels: level 0, so the party's.)
     const level = token.actor?.level || partyLevel(scene);
     const plan = burstPlan(object, token.id, creatureOf(token).squares, creatures, { dc: levelDC(level), formula: burstFormula(level) });
-    if (confirm) return postPlan({ ...plan, notes: [...(plan.notes ?? []), "Nothing has happened yet: Apply bursts it."] }, scene, { level: floor });
+    if (confirm) return postPlan({ ...plan, burstAt: creatureOf(token).squares, notes: [...(plan.notes ?? []), "Nothing has happened yet: Apply bursts it."] }, scene, { level: floor });
+    claims.set(key, `now:${token.uuid}`);
+    await retireBursts(scene, token.id);
     // (It goes at once: its element on the ground, the object gone, and what that reaches set off. The card is for the saves and the damage.)
     if (plan.to !== undefined && plan.squares.length) await paintSquares(scene, plan.squares, plan.to, { level: floor });
     await finishBurst(scene, { burst: plan.burst, level: floor });
     return postPlan({ ...plan, squares: [], to: undefined, burst: null }, scene, { level: floor });
 }
 
-// It's gone, and what it reached that it sets off goes too.
+// It's gone, and what it reached that it sets off goes too. (Its claim is already made.)
 export async function finishBurst(scene, state) {
     const { tokenId, element, squares } = state.burst;
     const token = scene.tokens.get(tokenId);
-    // (Confirmed from a card: it may have burst some other way since. Then it's gone, and so is what it set off.)
     if (!token) return;
-    bursting.add(token.uuid);
-    setTimeout(() => bursting.delete(token.uuid), 10000);
     await token.delete();
     for (const { token: other, object } of objectsIn(scene, squares, state.level ?? null)) if (other.id !== tokenId && setOff(object, [{ element }])) await burstObject(other, object);
 }

@@ -138,6 +138,18 @@ async function writeSquares(scene, material, squares, { ages = {}, lasting = [] 
     return created;
 }
 
+// A surface painted before the scene had floors (a region in no level) shows on every floor. Before one floor's paint changes it, it's split into
+// one region per floor, so the others keep theirs: reading it stays shared, writing it never is.
+async function splitShared(scene, region, level) {
+    if (!hasLevels(scene) || !level || region.levels?.size) return region;
+    const data = region.toObject();
+    delete data._id;
+    const copies = scene.levels.contents.filter((other) => other.id !== level).map((other) => ({ ...foundry.utils.deepClone(data), ...levelData(scene, other.id) }));
+    if (copies.length) await scene.createEmbeddedDocuments("Region", copies);
+    await region.update(levelData(scene, level));
+    return region;
+}
+
 // These squares become this material (null: bare ground), and start their time afresh. lasting: they never run out. level: the floor they're on
 // (by default, as levelOf says). A floor (wood, stone, metal) is a layer of its own: painting replaces only what's on the same layer, so water
 // can lie on a wood floor. from: what a reaction changed, which goes too (fire on a wood floor: the floor burns away). No material: erase from,
@@ -152,7 +164,7 @@ export async function paintSquares(scene, keys, material, { lasting = false, lev
         if (surface.material === material && (!level || surface.level === level)) continue;
         if (!goes(surface.material)) continue;
         const left = surface.squares.filter((key) => !painted.has(key));
-        if (left.length !== surface.squares.length) await writeSquares(scene, surface.material, left, surface, level, scene.regions.get(surface.id));
+        if (left.length !== surface.squares.length) await writeSquares(scene, surface.material, left, surface, level, await splitShared(scene, scene.regions.get(surface.id), level));
     }
     if (!material) return;
     const here = ownSurfaces(scene, level).find((surface) => surface.material === material && (!level || surface.level === level));

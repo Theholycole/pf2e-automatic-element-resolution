@@ -34,7 +34,8 @@ function world({ size = 10 } = {}) {
     const messages = [];
     const levels = new Map([["base", { id: "base", name: "Ground", elevation: { bottom: 0, top: 15 } }], ["roof", { id: "roof", name: "Upstairs", elevation: { bottom: 15, top: 30 } }]]);
     Object.defineProperty(levels, "contents", { get: () => [...levels.values()] });
-    const scene = { id: "scene", grid: { size: 100, distance: 5 }, levels, regions: collection(), tokens: collection(), lights: collection(), walls: collection(), flags: {}, dimensions: { sceneRect: { x: 0, y: 0, width: size * 100, height: size * 100 }, width: size * 100, height: size * 100 }, update: async () => {} };
+    // (A fresh id each time: the module keeps per-scene state, such as object claims and the sky.)
+    const scene = { id: `scene${++ids}`, grid: { size: 100, distance: 5 }, levels, regions: collection(), tokens: collection(), lights: collection(), walls: collection(), flags: {}, dimensions: { sceneRect: { x: 0, y: 0, width: size * 100, height: size * 100 }, width: size * 100, height: size * 100 }, update: async () => {} };
     scene.createEmbeddedDocuments = async (type, data) => (type === "Region" ? data.map((entry) => makeRegion(scene, entry)) : []);
     scene.deleteEmbeddedDocuments = async () => [];
     globalThis.canvas = { scene, level: levels.get("base") };
@@ -49,7 +50,8 @@ function world({ size = 10 } = {}) {
     game.users.get = (id) => game.users.find((user) => user.id === id);
     globalThis.ChatMessage = {
         create: async (data) => {
-            const message = { id: `m${++ids}`, ...data, flags: structuredClone(data.flags ?? {}), isOwner: true };
+            const message = { id: `m${++ids}`, ...data, flags: structuredClone(data.flags ?? {}), isOwner: true, author: game.user };
+            message.delete = async () => { messages.splice(messages.indexOf(message), 1); };
             // (An update lands a moment later, as on a server.)
             message.update = async (patch) => {
                 await new Promise((resolve) => setTimeout(resolve, 1));
@@ -74,9 +76,11 @@ function makeRegion(scene, data) {
         update: async (patch) => {
             for (const [key, value] of Object.entries(patch)) {
                 if (key === "shapes") region.shapes = value.map((shape) => ({ ...shape }));
+                else if (key === "levels") region.levels = new Set(value);
                 else setPath(region, key, value);
             }
         },
+        toObject: () => ({ _id: region.id, name: region.name, color: region.color, visibility: region.visibility, flags: structuredClone(region.flags), shapes: region.shapes.map((shape) => ({ ...shape })), levels: [...region.levels], elevation: { ...region.elevation } }),
         delete: async () => {
             scene.regions.splice(scene.regions.indexOf(region), 1);
         },
@@ -278,4 +282,167 @@ test("hidden creatures: the GM's roll for one is a GM-only roll, and PF2e's \"ta
     sent = null;
     M.hushDamage({ flags: { pf2e: { context: { type: "damage-taken" } } }, speaker: { token: secret.id }, updateSource: (change) => { sent = change; } });
     assert.equal(sent, null);
+});
+
+
+// Milestone 1 review (Astra, 12-19): one barrel bursts once, legacy paint stays on the other floors, no thawing through a ceiling, overlapping
+// hidden damage stays whispered, a second GM goes through the active GM, a hidden Escape roll is the GMs'.
+const burstCards = (cards) => cards().filter((message) => M.cardOf(message).burstToken);
+
+test("one barrel, two previews: the first Apply bursts it, the second card does nothing, and late saves still count on the first", { skip }, async () => {
+    const { scene, cards } = world();
+    const barrel = addToken(scene, "Oil", "roof", { object: "fire-barrel" });
+    const hero = addToken(scene, "Hero", "roof", { x: 2 });
+    const ally = addToken(scene, "Ally", "roof", { x: 1, y: 2 });
+    const offer = () => M.burstObject(barrel, M.objectOfActor(barrel.actor), { confirm: true });
+    await offer();
+    await offer();
+    const [first, second] = burstCards(cards);
+    await save(first, "Hero", "failure");
+    await M.applyCard(first);
+    assert.equal(hero.actor.hits, 1);
+    assert.ok(!scene.tokens.has("Oil"), "the barrel is gone");
+    assert.equal(M.cardOf(second).rejected, true, "the other preview is retired at once");
+    await M.paintSquares(scene, M.cardOf(first).squares, null, { level: "roof" });
+    await save(second, "Hero", "failure");
+    await M.applyCard(second);
+    assert.equal(hero.actor.hits, 1, "no second burst");
+    assert.equal(M.surfacesOf(scene, "roof").length, 0, "and no fire back");
+    // (The winning card still takes a late save, with the barrel gone.)
+    await save(first, "Ally", "success");
+    await M.applyCard(first);
+    assert.equal(ally.actor.hits, 1);
+});
+
+test("one barrel: a preview waiting when the barrel bursts some other way does nothing; a moved barrel's card does nothing", { skip }, async () => {
+    const { scene, cards } = world();
+    const barrel = addToken(scene, "Oil", "base", { object: "fire-barrel" });
+    const hero = addToken(scene, "Hero", "base", { x: 2 });
+    await M.burstObject(barrel, M.objectOfActor(barrel.actor), { confirm: true });
+    const [preview] = burstCards(cards);
+    // (0 Hit Points: it goes at once.)
+    await M.burstObject(barrel, M.objectOfActor(barrel.actor));
+    assert.equal(M.cardOf(preview).rejected, true);
+    const hits = hero.actor.hits;
+    await save(preview, "Hero", "failure");
+    await M.applyCard(preview);
+    assert.equal(hero.actor.hits, hits);
+    // (Moved after its card.)
+    const other = addToken(scene, "Oil2", "base", { x: 6, object: "fire-barrel" });
+    await M.burstObject(other, M.objectOfActor(other.actor), { confirm: true });
+    const card = burstCards(cards).at(-1);
+    other.x = 800;
+    await M.applyCard(card);
+    assert.equal(M.cardOf(card).rejected, true);
+    assert.ok(scene.tokens.has("Oil2"), "still there");
+});
+
+test("one barrel, hidden creatures in reach: a retired preview's GMs' half does nothing either", { skip }, async () => {
+    const { scene, cards } = world();
+    const barrel = addToken(scene, "Oil", "base", { object: "fire-barrel" });
+    const seen = addToken(scene, "Seen", "base", { x: 2 });
+    const hidden = addToken(scene, "Lurk", "base", { x: 1, y: 2, hidden: true });
+    const offer = () => M.burstObject(barrel, M.objectOfActor(barrel.actor), { confirm: true });
+    await offer();
+    await offer();
+    const [shownA, secretA, shownB, secretB] = burstCards(cards);
+    assert.ok(M.cardOf(secretA).secret && M.cardOf(secretB).secret);
+    // (The GMs' half of the first group is applied first: it claims the barrel for its group.)
+    await save(secretA, "Lurk", "failure");
+    await M.applyCard(secretA);
+    assert.equal(hidden.actor.hits, 1);
+    assert.equal(M.cardOf(shownA).claimed, true, "its public half is claimed with it");
+    assert.equal(M.cardOf(shownB).rejected, true);
+    assert.equal(M.cardOf(secretB).rejected, true);
+    await save(secretB, "Lurk", "failure");
+    await M.applyCard(secretB);
+    assert.equal(hidden.actor.hits, 1, "no damage from the retired group's GMs' card");
+    await save(shownA, "Seen", "failure");
+    await M.applyCard(shownA);
+    assert.equal(seen.actor.hits, 1);
+    assert.ok(!scene.tokens.has("Oil"));
+});
+
+test("legacy paint (a region in no level): erasing it on one floor leaves it on the other", { skip }, async () => {
+    const { scene } = world();
+    makeRegion(scene, { levels: [], shapes: [{ type: "rectangle", x: 100, y: 100, width: 100, height: 100 }, { type: "rectangle", x: 200, y: 100, width: 100, height: 100 }], flags: { [MOD]: { surface: "stone" } } });
+    assert.equal(M.surfacesOf(scene, "roof").length, 1);
+    await M.paintSquares(scene, ["1,1"], null, { level: "base" });
+    assert.deepEqual(M.surfacesOf(scene, "roof").map((surface) => surface.squares), [["1,1", "2,1"]], "upstairs keeps both squares");
+    assert.deepEqual(M.surfacesOf(scene, "base").map((surface) => surface.squares), [["2,1"]]);
+    assert.ok(scene.regions.every((region) => region.levels.size === 1), "each floor has its own now");
+});
+
+test("thaw: an ally downstairs can't break the ice off a creature upstairs; one beside it on its floor can", { skip }, async () => {
+    const { scene } = world();
+    const frozen = addToken(scene, "Frozen", "roof", { x: 1 });
+    let left = null;
+    frozen.actor.itemTypes.effect = [{ slug: M.FROZEN_SLUG, system: { badge: { value: 8 } }, update: async (change) => { left = change["system.badge.value"]; }, delete: async () => { left = 0; } }];
+    const below = addToken(scene, "Below", "base", { x: 2 });
+    below.actor.testUserPermission = () => true;
+    await M.onThawRequest({ author: game.users[1], flags: { [MOD]: { thawRequest: frozen.uuid } } });
+    assert.equal(left, null, "not through the ceiling");
+    const beside = addToken(scene, "Beside", "roof", { x: 2 });
+    beside.actor.testUserPermission = () => true;
+    await M.onThawRequest({ author: game.users[1], flags: { [MOD]: { thawRequest: frozen.uuid } } });
+    assert.equal(left, 4);
+});
+
+test("hidden damage: two cards applying to the same hidden creature at once both whisper PF2e's damage message", { skip }, async () => {
+    const { scene } = world();
+    const hidden = addToken(scene, "Lurk", "base", { hidden: true });
+    const plan = { key: "blast", title: "Flame", targets: [hidden.id], damage: [{ amount: 6, type: "fire" }] };
+    const a = await M.postPlan(plan, scene, { level: "base" });
+    const b = await M.postPlan(plan, scene, { level: "base" });
+    let release, started;
+    const hold = new Promise((resolve) => { release = resolve; });
+    const first = new Promise((resolve) => { started = resolve; });
+    const whispered = [];
+    let calls = 0;
+    hidden.actor.applyDamage = async () => {
+        if (!calls++) { started(); await hold; }
+        let sent = false;
+        M.hushDamage({ speaker: { token: hidden.id }, flags: { pf2e: { context: { type: "damage-taken" } } }, updateSource: (change) => { sent = Boolean(change.whisper?.length); } });
+        whispered.push(sent);
+    };
+    const pending = M.applyCard(a);
+    await first;
+    await M.applyCard(b);
+    release();
+    await pending;
+    assert.deepEqual(whispered, [true, true]);
+});
+
+test("a second GM: Apply from the button or the API becomes a request; only the active GM applies it, and only for a GM's request", { skip }, async () => {
+    const { scene, messages } = world();
+    const target = addToken(scene, "T", "base");
+    const card = await M.postPlan({ key: "blast", title: "Flame", targets: [target.id], damage: [{ amount: 6, type: "fire" }] }, scene, { level: "base" });
+    game.users.activeGM = { isSelf: false };
+    game.user = { id: "gm2", isGM: true };
+    await M.applyCard(card);
+    assert.equal(target.actor.hits, 0, "not applied on this client");
+    const request = messages.find((message) => message.flags?.[MOD]?.cardRequest);
+    assert.deepEqual(request.whisper, ["gm"]);
+    // (The active GM's client.)
+    game.users.activeGM = { isSelf: true };
+    game.user = { id: "gm", isGM: true };
+    await M.onCardRequest({ ...request, author: { isGM: true }, delete: request.delete });
+    assert.equal(target.actor.hits, 1);
+    assert.ok(!messages.includes(request), "the request is removed");
+    // (A player's forged request: removed, nothing applied.)
+    const card2 = await M.postPlan({ key: "blast", title: "Flame", targets: [target.id], damage: [{ amount: 6, type: "fire" }] }, scene, { level: "base" });
+    const forged = await ChatMessage.create({ flags: { [MOD]: { cardRequest: { action: "apply", messageId: card2.id } } } });
+    await M.onCardRequest({ ...forged, author: { isGM: false }, delete: forged.delete });
+    assert.equal(target.actor.hits, 1);
+    assert.ok(!messages.includes(forged));
+});
+
+test("a hidden creature stuck in the ice: its Escape roll is the GMs'", { skip }, async () => {
+    const { scene } = world();
+    const hidden = addToken(scene, "Lurk", "base", { hidden: true });
+    let asked = null, clicked = null;
+    hidden.actor.getStatistic = () => ({ mod: 10, roll: async (options) => { asked = options; return null; } });
+    M.bindEscape({ whisper: ["gm"], flags: { [MOD]: { escape: { uuid: hidden.uuid, dc: 20 } } } }, { querySelector: () => ({ addEventListener: (_, fn) => { clicked = fn; } }) });
+    await clicked({ preventDefault() {} });
+    assert.equal(asked.messageMode, "gm");
 });

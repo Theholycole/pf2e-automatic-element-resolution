@@ -5,8 +5,8 @@
 //   amount comes from the roll's message, since Apply may already have halved it.
 // A card comes once for each roll and reaction. Damage marked as conducted sets off nothing.
 
-import { CONDUCTED, cardOf, dropTarget, postPlan } from "./cards.js";
-import { MODULE_ID, creatureOf, creaturesOf, damageOf, dcFrom, floorOf, hasLevels, hazardFormula, isActiveGM, levelOf, ruleSettings, sceneDC, squareAt, surfacesOf, tickSettings, writeAges } from "./foundry.js";
+import { CONDUCTED, cardOf, dropTarget, gmIds, postPlan } from "./cards.js";
+import { MODULE_ID, creatureOf, creaturesOf, damageOf, dcFrom, escapeHTML, floorOf, hasLevels, hazardFormula, isActiveGM, levelOf, ruleSettings, sceneDC, squareAt, surfacesOf, tickSettings, writeAges } from "./foundry.js";
 import { groundWeather, isSoakingRain, skySquares, syncRain } from "./environment.js";
 import { burstObject, objectOfActor, objectsIn } from "./objects.js";
 import { advanceFields } from "./fields.js";
@@ -78,8 +78,18 @@ export async function onRegionCreated(region) {
     const origin = region.flags.pf2e.origin ?? {};
     const scene = region.parent;
     const size = scene.grid.size;
-    // (The level the area was placed on: its own, or the one in view.)
-    const level = hasLevels(scene) ? ([...(region.levels ?? [])].find((id) => scene.levels.has(id)) ?? levelOf(scene)) : null;
+    // (The floor the area was placed on: its own, if it names exactly one; else the caster's; else nobody can say, and nothing happens on its own.)
+    const item = origin.uuid ? await fromUuid(origin.uuid).catch(() => null) : null;
+    let level = null;
+    if (hasLevels(scene)) {
+        const own = [...(region.levels ?? [])].filter((id) => scene.levels.has(id));
+        const caster = item?.actor?.getActiveTokens?.(false, true)?.find((token) => token.parent === scene);
+        level = own.length === 1 ? own[0] : caster ? levelOf(scene, caster) : null;
+        if (!level) {
+            if (elementsFrom({ traits: origin.traits ?? [] }).length || origin.slug === "grease") await ChatMessage.create({ speaker: { alias: "Elements" }, whisper: gmIds(), content: `<div class="pf2e-elements-card"><p>${escapeHTML(origin.name ?? "An area")} wasn't placed on one floor, so the ground under it isn't changed on its own. Paint it from the Elements window on the floor you mean.</p></div>` });
+            return;
+        }
+    }
     const elevation = floorOf(scene, level);
     const bounds = region.bounds ?? region.object?.bounds;
     const contact = [];
@@ -96,7 +106,6 @@ export async function onRegionCreated(region) {
     }
     const all = elementsFrom({ traits: origin.traits ?? [] });
     if (!all.length) return;
-    const item = origin.uuid ? await fromUuid(origin.uuid).catch(() => null) : null;
     const dc = dcFrom(item?.actor, item) ?? sceneDC(scene);
     await postOnce(surfacePlans({ source: sourceOf(item?.actor), elements: all, contact, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), dc, hazardFormula: hazardFormula(scene), settings: ruleSettings() }), scene, region.id, level);
     // (Only on the area's floor, and only on the GM's Apply: the player may still move the area.)

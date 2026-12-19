@@ -47,5 +47,5 @@
   "styles": [
     "styles/elements.css"
   ],
-  "socket": true
+  "socket": false
 }

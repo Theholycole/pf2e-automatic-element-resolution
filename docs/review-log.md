@@ -22,3 +22,22 @@ Changes made from reviews, what each one taught, and the test that keeps it fixe
 
 **Rain.** The open sky is worked out once per scene and kept until walls, roofs (Suppress Weather regions) or the scene's size change. The round's puddles reuse it, and with puddles set to 0 nothing is built. On a bare 100 × 100 map one build takes about 60 ms; a heavy-rain round now takes 10–80 ms, where the old per-square rebuild would have been about 9,600 builds a round.
 - *Tests:* "the open sky:" tests.
+
+## Milestone 1, round 2 (Astra's milestone-1 review: 6 findings)
+
+**One barrel bursts once.** Every card that would burst an object claims it before any damage or paint; only one claim ever wins (the card group, or an at-once burst from 0 Hit Points or a chain). Losing cards, and their GMs' halves, say so and do nothing; a card whose object moved or is gone does nothing. The winning card keeps taking late saves after the barrel is gone.
+- *Lesson:* "Does nothing if the object is gone" checked after the damage. A claim has to come before the first side effect, and has to cover every card made from the same plan.
+- *Tests:* the three "one barrel" tests.
+
+**Legacy paint.** A surface painted before the scene had floors (a region in no level) is still read on every floor, but before one floor's paint changes it, it's split into one region per floor. Environment terrain in no level isn't cut for one floor's paint. A spell area that doesn't name exactly one floor uses its caster's floor; with neither, nothing changes on its own and the GMs get a note.
+- *Tests:* "legacy paint…".
+
+**Thaw** needs the helper on the same floor, within 5 feet of height. *Test:* "thaw: …".
+
+**Overlapping hidden damage.** The hidden-creature whisper is counted per creature, so two cards applying at once both whisper. *Test:* "hidden damage: two cards…".
+
+**A second GM.** Apply and Leave, from the button or the API, run only on the active GM's client. Another GM's press is a request message whispered to the GMs; Foundry vouches for its author, so only a GM's request is done, and the request is removed. (The module socket is off again.)
+- *Lesson:* a socket message's sender can't be trusted; a chat message's author can.
+- *Test:* "a second GM: …".
+
+**Hidden Escape.** A hidden creature's Escape roll uses `messageMode: "gm"`, as its prompt is whispered. *Test:* "a hidden creature stuck in the ice…".

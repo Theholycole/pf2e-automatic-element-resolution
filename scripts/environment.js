@@ -1,7 +1,7 @@
 // The environment module, when it's there: its terrain regions count as surfaces, and its rain soaks creatures and puts out fires. This only
 // reads what it stores. Where a reaction changes its ground, a hole is cut in its region, so its own rules stop there too.
 
-import { MODULE_ID, STATE_EFFECTS, WET_SLUG, creatureOf, inLevel, isCreatureActor, squareAt } from "./foundry.js";
+import { MODULE_ID, STATE_EFFECTS, WET_SLUG, creatureOf, hasLevels, inLevel, isCreatureActor, squareAt } from "./foundry.js";
 import { environmentMaterial, openSquares, squareKey, squareOf } from "../src/surfaces.js";
 import { DIRECTIONS, WEATHER } from "../../pf2e-resolution-core/src/environment/catalog.js";
 import { normalizeState, soaked } from "../../pf2e-resolution-core/src/environment/weather.js";
@@ -46,6 +46,8 @@ export async function cutEnvironment(scene, keys, level = null) {
     for (const region of scene.regions) {
         const entry = environmentMaterial(terrainOf(region));
         if (!entry || entry.fixed || !inLevel(region, level)) continue;
+        // (Terrain in no level shows on every floor: a hole cut for one floor would cut them all. What's painted already covers it there.)
+        if (level && hasLevels(scene) && !region.levels?.size) continue;
         const inside = squaresOfRegion(region).filter((key) => keys.has(key));
         if (!inside.length) continue;
         const holes = inside.map((key) => {

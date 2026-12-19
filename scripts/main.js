@@ -1,7 +1,7 @@
 // PF2e Automatic Element Resolution: a battlefield that reacts to elements. See docs/design.md.
 
 import { MODULE_ID, isActiveGM, isLimnedItem, limnedOf, paintSquares, registerSettings, surfacesOf } from "./foundry.js";
-import { applyCard, bindCard, bindEscape, bindThaw, hushDamage, listenForCards, onRollMessage, onThawRequest, postPlan, releaseFromIce } from "./cards.js";
+import { applyCard, bindCard, bindEscape, bindThaw, hushDamage, onCardRequest, onRollMessage, onThawRequest, postPlan, releaseFromIce } from "./cards.js";
 import { onApplyDamage, onCombatUpdate, onDamageMessage, onItemUsed, onRegionCreated } from "./triggers.js";
 import { openPaint } from "./paint.js";
 import { installNeutralFields, syncSceneField } from "./fields.js";
@@ -28,12 +28,12 @@ Hooks.once("ready", () => {
     const module = game.modules.get(MODULE_ID);
     if (module) module.api = Object.freeze({ paintSquares, surfacesOf, postPlan, applyCard, openPaint });
     game.modules.get("pf2e-resolution-core")?.api?.patches?.damage?.onApply?.({ module: MODULE_ID, before: onApplyDamage });
-    listenForCards();
     migrateSurfaces().catch((error) => console.error(`${MODULE_ID} |`, error));
 });
 
 Hooks.on("createChatMessage", safely(async (message) => {
     await onRollMessage(message);
+    await onCardRequest(message);
     await onThawRequest(message);
     await onDamageMessage(message);
     await onItemUsed(message);
