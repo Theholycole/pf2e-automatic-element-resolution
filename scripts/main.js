@@ -73,12 +73,19 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
     bindEscape(message, html);
     bindAim(message, html);
 });
-// Limned means it can't be concealed or hidden by the dark: the condition goes as it arrives, or as Limned does.
+// Limned means it can't be concealed: Concealed goes as it arrives, or as Limned does. Hidden can come from cover, which light doesn't change, so
+// it stays: the GMs are told to check that it isn't hiding by the dark.
+const limnedHiddenNote = (actor) => ChatMessage.create({ speaker: { alias: "Elements" }, whisper: game.users.filter((user) => user.isGM).map((user) => user.id), content: `<div class="pf2e-elements-card"><p>${foundry.utils.escapeHTML(actor.name)} is Hidden and Limned: it can still hide behind cover, but not in darkness or concealment. Remove Hidden if that's all it had.</p></div>` });
 Hooks.on("createItem", safely(async (item) => {
     if (!isActiveGM() || !item.parent) return;
     const limned = limnedOf(item.parent);
-    if (limned && ["concealed", "hidden"].includes(item.slug)) await item.delete();
-    if (isLimnedItem(item)) for (const condition of item.parent.itemTypes?.condition?.filter((each) => ["concealed", "hidden"].includes(each.slug)) ?? []) await condition.delete();
+    if (limned && item.slug === "concealed") await item.delete();
+    if (limned && item.slug === "hidden") await limnedHiddenNote(item.parent);
+    if (isLimnedItem(item)) {
+        const conditions = item.parent.itemTypes?.condition ?? [];
+        for (const condition of conditions.filter((each) => each.slug === "concealed")) await condition.delete();
+        if (conditions.some((each) => each.slug === "hidden")) await limnedHiddenNote(item.parent);
+    }
 }));
 
 Hooks.on("getSceneControlButtons", (controls) => {

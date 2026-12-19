@@ -9,7 +9,7 @@ import { scatterGround, setStorm, stormOf } from "./storms.js";
 import { createItems } from "./items.js";
 import { SURFACES } from "../src/surfaces.js";
 import { OBJECTS, objectInfo } from "../src/objects.js";
-import { mixOf } from "../src/reactions.js";
+import { mixPlan } from "../src/reactions.js";
 import { surfaceInfo } from "../src/hover.js";
 import { STARTING_GROUND, STORMS, stormInfo } from "../src/storms.js";
 import { FIELD_ELEMENTS, fieldEffect, fieldLabel } from "../src/fields.js";
@@ -84,19 +84,14 @@ async function onUp() {
     if (picked && typeof picked === "object" && "field" in picked) return paintField(canvas.scene, [...keys], picked.field);
     // (Painting over the same surface clears only it, not a floor under it.)
     if (clearing) return paintSquares(canvas.scene, [...keys], null, { lasting, from: picked });
-    // (Mixing: each surface already there that makes something with this one, on its own squares.)
-    let left = [...keys];
-    if (mix && picked) {
-        for (const surface of surfacesOf(canvas.scene).filter((each) => each.material !== picked)) {
-            const here = left.filter((key) => surface.squares.includes(key));
-            const made = here.length ? mixOf(picked, surface.material) : undefined;
-            if (made === undefined) continue;
-            await paintSquares(canvas.scene, here, made, { lasting, from: surface.material });
-            left = left.filter((key) => !here.includes(key));
-        }
-    }
-    if (left.length) await paintSquares(canvas.scene, left, picked, { lasting });
-    if (picked === "oil" && !clearing) await onOilPainted(canvas.scene, [...keys], levelOf(canvas.scene));
+    // (Mixing: on each square, what's on top there and this one make together; a floor under it stays. See src/reactions.js mixPlan.)
+    const level = levelOf(canvas.scene);
+    const { mixes, left } = mix && picked ? mixPlan(picked, [...keys], surfacesOf(canvas.scene, level)) : { mixes: [], left: [...keys] };
+    for (const { keys: here, to, from } of mixes) await paintSquares(canvas.scene, here, to, { lasting, from, level });
+    if (left.length) await paintSquares(canvas.scene, left, picked, { lasting, level });
+    if (mixes.length) ui.notifications.info(mixes.map(({ keys: here, to, from }) => `${SURFACES[picked]?.label ?? picked} on ${(SURFACES[from]?.label ?? from).toLowerCase()} made ${to ? (SURFACES[to]?.label ?? to).toLowerCase() : "nothing (both gone)"} (${here.length} ${here.length === 1 ? "square" : "squares"}).`).join(" "));
+    const oiled = [...(picked === "oil" ? left : []), ...mixes.filter((each) => each.to === "oil").flatMap((each) => each.keys)];
+    if (oiled.length) await onOilPainted(canvas.scene, oiled, level);
 }
 
 function listen(on) {

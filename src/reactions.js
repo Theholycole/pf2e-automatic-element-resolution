@@ -272,11 +272,35 @@ export const shareOf = (amount, degree) => Math.floor(amount * (BASIC_SAVE[degre
 const LEVEL_DCS = [14, 15, 16, 18, 19, 20, 22, 23, 24, 26, 27, 28, 30, 31, 32, 34, 35, 36, 38, 39, 40, 42, 44, 46, 48, 50];
 export const levelDC = (level) => LEVEL_DCS[Math.max(0, Math.min(25, Math.round(Number(level) || 0)))];
 
-// The GM painting one surface onto another: what the two make together, as when its element reaches the other (burning on a gale: an ember
-// cloud), or the other's element reaches it. None: the new one goes on top as it is. Only what simply turns into something; a reaction that needs
-// a save, a target or a source isn't a mix.
+// The GM painting one surface onto another: what the two make together. First what the painted one's element does to what's there (water on
+// fire puts it out, fire on oil burns). Only if it does nothing, what the other's element does to it, and then only if that makes something
+// (oil painted on fire burns, a gale painted on fire makes embers): a surface lying still never wipes out what's painted on it. None: the new
+// one goes on top as it is. Only what simply turns into something; a reaction that needs a save, a target or a source isn't a mix.
 export function mixOf(painted, existing) {
     const turns = (element, material) => SURFACE_REACTIONS.find((row) => row.element === element && row.surfaces.includes(material) && row.to !== undefined && !row.conduct && !row.drift && !row.fan && !row.notTrail);
-    const row = turns(SURFACE_ELEMENTS[painted], existing) ?? turns(SURFACE_ELEMENTS[existing], painted);
-    return row ? row.to : undefined;
+    const forward = turns(SURFACE_ELEMENTS[painted], existing);
+    if (forward) return forward.to;
+    const back = turns(SURFACE_ELEMENTS[existing], painted);
+    return back && back.to !== null ? back.to : undefined;
+}
+
+// A brush stroke with Mix on: [{ keys, to, from }] for the squares where the painted surface meets one on top that it mixes with, and left, the
+// squares it's simply painted on. Only what's on top mixes: a floor (wood, stone, metal) stays under whatever is painted on it, so a wood table
+// or fire lies on a stone floor and burning lies on a wood floor. Painting a floor never mixes. surfaces: the floor's surfaces, as the rules see them.
+export function mixPlan(painted, keys, surfaces) {
+    if (!painted || layerOf(painted) !== "top") return { mixes: [], left: [...keys] };
+    const groups = new Map();
+    const left = [];
+    for (const key of keys) {
+        const exposed = surfaces.find((surface) => layerOf(surface.material) === "top" && surface.material !== painted && surface.squares.includes(key));
+        const made = exposed ? mixOf(painted, exposed.material) : undefined;
+        if (made === undefined) {
+            left.push(key);
+            continue;
+        }
+        const id = `${exposed.material}>${made}`;
+        if (!groups.has(id)) groups.set(id, { keys: [], to: made, from: exposed.material });
+        groups.get(id).keys.push(key);
+    }
+    return { mixes: [...groups.values()], left };
 }

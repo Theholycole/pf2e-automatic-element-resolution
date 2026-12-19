@@ -41,3 +41,21 @@ Changes made from reviews, what each one taught, and the test that keeps it fixe
 - *Test:* "a second GM: …".
 
 **Hidden Escape.** A hidden creature's Escape roll uses `messageMode: "gm"`, as its prompt is whispered. *Test:* "a hidden creature stuck in the ice…".
+
+## Milestone 2 (Astra's m1b review: 4 findings; initial review findings 5–8)
+
+**A mixed burst (visible and hidden creatures in reach).** Both halves carry the ground and the burst; whichever is applied first does the world change once for the group (`groundDone` marked on both). The two halves share one queue, keyed by the plan's group, so neither waits on the other: the old per-card queues deadlocked when both were applied at once, because each held its own queue while queueing a write on the other's.
+- *Lesson:* never await another card's queue while holding your own. Cards that change together share one lock.
+- *Tests:* the four "mixed burst" tests.
+
+**Cancelled cards** show only "Cancelled: <title>" and why: no damage line, ground line, status or buttons.
+
+**Legacy Light split per floor:** each copy syncs its own lights, and a light whose floor or levels no longer match its region is made again.
+
+**Mixing (5):** directional, only exposed top-layer surfaces mix, floors stay underneath, and the brush notifies each mix. *Test:* "mixing while painting…".
+
+**Rain by floor (6):** only the top floor is under the sky; only that floor's Suppress Weather regions shelter; with another scene viewed and walls present the sky is unknown and nobody is soaked or dried. *Test:* "rain by floor…".
+
+**Wind (7):** clouds expire first; only survivors move, keeping their age; two meeting keep the younger; off the map is gone. *Test:* "wind (review 12-19)…".
+
+**Limned (8):** only Concealed is removed. Hidden stays (cover still hides), and the GMs get a note to check it. *Live check only.*

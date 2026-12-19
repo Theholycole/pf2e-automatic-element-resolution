@@ -200,7 +200,8 @@ test("hidden creatures: never on the card everyone sees; their own card is whisp
     assert.ok(!shown.whisper?.length, "the public card is public");
     assert.deepEqual(whispered.whisper, ["gm"]);
     assert.deepEqual(M.cardOf(whispered).targets.map((target) => target.id), ["Secret"]);
-    assert.deepEqual(M.cardOf(whispered).squares, [], "the ground is on the public card, once");
+    assert.deepEqual(M.cardOf(whispered).squares, ["1,1"], "both halves carry the ground; whichever is applied first paints it (review m1b)");
+    assert.equal(M.cardOf(whispered).group, M.cardOf(shown).group);
     assert.deepEqual(M.cardOf(shown).squares, ["1,1"]);
     // (Only hidden creatures: one card, the GMs'.)
     await M.postPlan({ key: "blast", title: `The oil on ${secret.name} goes up`, targets: [secret.id], damage: [{ amount: 3, type: "fire" }] }, scene, { level: "base" });
@@ -445,4 +446,117 @@ test("a hidden creature stuck in the ice: its Escape roll is the GMs'", { skip }
     M.bindEscape({ whisper: ["gm"], flags: { [MOD]: { escape: { uuid: hidden.uuid, dc: 20 } } } }, { querySelector: () => ({ addEventListener: (_, fn) => { clicked = fn; } }) });
     await clicked({ preventDefault() {} });
     assert.equal(asked.messageMode, "gm");
+});
+
+test("rain by floor (review 12-19): only the top floor is under the sky; a roof on the ground floor doesn't shelter upstairs; off view with walls, nobody changes", { skip }, async () => {
+    const { scene } = world();
+    scene.flags[M.env.ENVIRONMENT_ID] = { environment: { state: { precipitation: { level: "heavy", kind: "rain" } } } };
+    const wet = [];
+    const down = addToken(scene, "Down", "base", { x: 2, y: 2 });
+    const up = addToken(scene, "Up", "roof", { x: 2, y: 2 });
+    for (const token of [down, up]) token.actor.createEmbeddedDocuments = async () => { wet.push(token.id); return []; };
+    const roof = makeRegion(scene, { levels: ["base"], shapes: [{ type: "rectangle", x: 0, y: 0, width: 1000, height: 1000 }] });
+    roof.behaviors = [{ type: "suppressWeather", disabled: false }];
+    M.env.forgetSky();
+    await M.env.syncRain(scene);
+    assert.deepEqual(wet, ["Up"], "the creature downstairs has a floor above it; the one upstairs isn't sheltered by the ground floor's roof");
+    // (Another scene viewed, with walls: the sky isn't known, so nothing changes.)
+    wet.length = 0;
+    M.env.forgetSky();
+    const other = { id: "elsewhere" };
+    globalThis.canvas.scene = other;
+    scene.walls.push({ id: "w" });
+    up.actor.itemTypes.effect = [];
+    await M.env.syncRain(scene);
+    assert.deepEqual(wet, []);
+    globalThis.canvas.scene = scene;
+});
+
+// Milestone 1 round 2 review (Astra, 12-19): a burst with visible and hidden creatures in reach, in either order and at once; cancelled cards;
+// legacy Light keeps its lights on each floor.
+async function mixedBurst(name) {
+    const { scene, cards } = world();
+    const barrel = addToken(scene, name, "base", { object: "fire-barrel" });
+    const hero = addToken(scene, "Hero", "base", { x: 2 });
+    const hidden = addToken(scene, "Secret", "base", { y: 2, hidden: true });
+    const offer = () => M.burstObject(barrel, M.objectOfActor(barrel.actor), { confirm: true });
+    await offer();
+    const [visible, secret] = cards();
+    return { scene, cards, barrel, hero, hidden, visible, secret, offer };
+}
+
+test("mixed burst, GMs' half first: it bursts the barrel and paints once; the public half then only does its creatures", { skip }, async () => {
+    const b = await mixedBurst("B");
+    await save(b.secret, "Secret", "failure");
+    await M.applyCard(b.secret);
+    assert.equal(b.hidden.actor.hits, 1);
+    assert.ok(!b.scene.tokens.has("B"), "the barrel is gone");
+    const painted = M.surfacesOf(b.scene, "base").map((surface) => surface.squares.length);
+    assert.ok(painted.length, "the ground changed");
+    assert.equal(M.cardOf(b.visible).groundDone, true);
+    // (The fire is put out; the public half's late save doesn't bring it back.)
+    await M.paintSquares(b.scene, M.cardOf(b.visible).squares, null, { level: "base" });
+    await save(b.visible, "Hero", "failure");
+    await M.applyCard(b.visible);
+    assert.equal(b.hero.actor.hits, 1);
+    assert.equal(M.surfacesOf(b.scene, "base").length, 0);
+});
+
+test("mixed burst, public half first: the same, the other way round", { skip }, async () => {
+    const b = await mixedBurst("C");
+    await save(b.visible, "Hero", "failure");
+    await M.applyCard(b.visible);
+    assert.ok(!b.scene.tokens.has("C"));
+    await M.paintSquares(b.scene, M.cardOf(b.visible).squares, null, { level: "base" });
+    await save(b.secret, "Secret", "failure");
+    await M.applyCard(b.secret);
+    assert.equal(b.hidden.actor.hits, 1);
+    assert.equal(M.surfacesOf(b.scene, "base").length, 0, "not painted again");
+});
+
+test("mixed burst, both halves at once (button and API, or two GMs): both settle, one hit each, one burst", { skip }, async () => {
+    const b = await mixedBurst("D");
+    await save(b.visible, "Hero", "failure");
+    await save(b.secret, "Secret", "failure");
+    let deletes = 0;
+    const del = b.barrel.delete;
+    b.barrel.delete = async () => { deletes++; return del(); };
+    const both = Promise.all([M.applyCard(b.visible), M.applyCard(b.secret), M.applyCard(b.visible), M.applyCard(b.secret)]).then(() => "settled");
+    assert.equal(await Promise.race([both, new Promise((resolve) => setTimeout(() => resolve("timeout"), 1000))]), "settled");
+    assert.equal(b.hero.actor.hits, 1);
+    assert.equal(b.hidden.actor.hits, 1);
+    assert.equal(deletes, 1);
+});
+
+test("mixed burst: a 0 Hit Points burst before either Apply cancels both halves; they say so and nothing else", { skip }, async () => {
+    const b = await mixedBurst("E");
+    await M.burstObject(b.barrel, M.objectOfActor(b.barrel.actor));
+    for (const card of [b.visible, b.secret]) {
+        assert.equal(M.cardOf(card).rejected, true);
+        assert.match(card.content, /Cancelled: The oil barrel bursts/);
+        assert.doesNotMatch(card.content, /Applied|Damage:|becomes|data-elements-action/);
+    }
+    await save(b.secret, "Secret", "failure");
+    await M.applyCard(b.secret);
+    assert.equal(b.hidden.actor.hits, 0, "the cancelled card hits nobody (the at-once burst has cards of its own)");
+    assert.equal(b.cards().filter((card) => !M.cardOf(card).rejected).length, 2, "the at-once burst's public and GMs' cards");
+});
+
+test("legacy Light split per floor: each floor keeps its lights, on its own floor", { skip }, async () => {
+    const { scene } = world();
+    const { syncLights } = await import("../scripts/lighting.js");
+    const create = scene.createEmbeddedDocuments;
+    scene.createEmbeddedDocuments = async (type, data) => {
+        if (type !== "AmbientLight") return create(type, data);
+        for (const light of data) scene.lights.push({ ...light, id: `l${++ids}` });
+        return data;
+    };
+    scene.deleteEmbeddedDocuments = async (type, list) => {
+        if (type === "AmbientLight") for (const id of list) scene.lights.splice(scene.lights.findIndex((light) => light.id === id), 1);
+    };
+    const light = makeRegion(scene, { levels: [], shapes: [1, 2].map((x) => ({ type: "rectangle", x: x * 100, y: 100, width: 100, height: 100 })), flags: { [MOD]: { surface: "light" } } });
+    await syncLights(light);
+    await M.paintSquares(scene, ["1,1"], null, { level: "base" });
+    const lights = scene.lights.map((each) => [each.flags[MOD].square, [...each.levels].join(","), each.elevation]).sort();
+    assert.deepEqual(lights, [["1,1", "roof", 15], ["2,1", "base", 0], ["2,1", "roof", 15]]);
 });

@@ -1,7 +1,7 @@
 // The environment module, when it's there: its terrain regions count as surfaces, and its rain soaks creatures and puts out fires. This only
 // reads what it stores. Where a reaction changes its ground, a hole is cut in its region, so its own rules stop there too.
 
-import { MODULE_ID, STATE_EFFECTS, WET_SLUG, creatureOf, hasLevels, inLevel, isCreatureActor, squareAt } from "./foundry.js";
+import { MODULE_ID, STATE_EFFECTS, WET_SLUG, creatureOf, floorOf, hasLevels, inLevel, isCreatureActor, levelOf, squareAt, topLevelOf } from "./foundry.js";
 import { environmentMaterial, openSquares, squareKey, squareOf } from "../src/surfaces.js";
 import { DIRECTIONS, WEATHER } from "../../pf2e-resolution-core/src/environment/catalog.js";
 import { normalizeState, soaked } from "../../pf2e-resolution-core/src/environment/weather.js";
@@ -65,14 +65,19 @@ export async function cutEnvironment(scene, keys, level = null) {
 const skyCache = new Map();
 export const forgetSky = (scene = null) => (scene ? skyCache.delete(scene.id) : skyCache.clear());
 export let skyBuilds = 0;
+// One rule for who's under the sky (README): only the top floor of a scene with levels, and there only squares open past the walls and not
+// under a Suppress Weather region on that floor. Walls can only be read on the scene being viewed: off it, an answer worked out while it was
+// viewed still holds; with none, the sky is unknown (an empty set marked unknown), so nobody is soaked or dried because the GM looked elsewhere.
 export function skySquares(scene) {
     const viewed = globalThis.canvas?.scene === scene;
     const held = skyCache.get(scene.id);
-    if (held && held.viewed === viewed) return held.open;
+    if (held && (held.viewed || !viewed)) return held.open;
+    if (!viewed && (scene.walls?.size ?? 0) > 0) return Object.assign(new Set(), { unknown: true });
     const open = buildSky(scene);
     skyCache.set(scene.id, { open, viewed });
     return open;
 }
+export const skyKnown = (scene) => !skySquares(scene).unknown;
 function buildSky(scene) {
     skyBuilds++;
     const size = scene.grid.size;
@@ -80,9 +85,11 @@ function buildSky(scene) {
     const first = Math.floor(x / size), upper = Math.floor(y / size), last = Math.floor((x + width - 1) / size), lower = Math.floor((y + height - 1) / size);
     const squares = [];
     for (let column = first; column <= last; column++) for (let row = upper; row <= lower; row++) squares.push(squareKey(column, row));
+    const top = hasLevels(scene) ? topLevelOf(scene) : null;
+    const elevation = floorOf(scene, top);
     const middle = (key) => {
         const [column, row] = squareOf(key);
-        return { x: (column + 0.5) * size, y: (row + 0.5) * size, elevation: 0 };
+        return { x: (column + 0.5) * size, y: (row + 0.5) * size, elevation };
     };
     const walled = canvas?.scene === scene && scene.walls.size > 0;
     const blocked = (a, b) => CONFIG.Canvas.polygonBackends.move.testCollision(middle(a), middle(b), { type: "move", mode: "any" });
@@ -91,7 +98,8 @@ function buildSky(scene) {
         return column === first || column === last || row === upper || row === lower;
     };
     const open = walled ? openSquares(squares, blocked, isEdge) : new Set(squares);
-    const roofs = [...scene.regions].filter((region) => [...region.behaviors].some((behavior) => behavior.type === "suppressWeather" && !behavior.disabled));
+    // (A roof over another floor doesn't shelter the top one.)
+    const roofs = [...scene.regions].filter((region) => inLevel(region, top) && [...region.behaviors].some((behavior) => behavior.type === "suppressWeather" && !behavior.disabled));
     for (const region of roofs) for (const key of [...open]) if (region.testPoint(middle(key))) open.delete(key);
     return open;
 }
@@ -133,11 +141,13 @@ export async function syncRain(scene) {
     const sheltered = new Set(data.sheltered ?? []);
     // (Inside a walled room is sheltered, as well as whoever the GM marked.)
     const sky = soaked(state, {}) ? skySquares(scene) : null;
+    if (sky?.unknown) return;
+    const top = hasLevels(scene) ? topLevelOf(scene) : null;
     for (const token of scene.tokens) {
         const actor = token.actor;
         if (!isCreatureActor(actor)) continue;
         const held = fromRain(actor);
-        if (sky && !sheltered.has(token.id) && creatureOf(token).squares.some((key) => sky.has(key))) {
+        if (sky && !sheltered.has(token.id) && (!top || levelOf(scene, token) === top) && creatureOf(token).squares.some((key) => sky.has(key))) {
             if (held.length || adding.has(actor.uuid) || actor.itemTypes.effect.some((effect) => effect.slug === WET_SLUG)) continue;
             adding.add(actor.uuid);
             const effect = foundry.utils.deepClone(STATE_EFFECTS.wet);

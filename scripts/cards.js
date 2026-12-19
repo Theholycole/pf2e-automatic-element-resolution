@@ -46,9 +46,9 @@ export async function postPlan(plan, scene, { from = null, once = null, fromMove
     if (!hidden.length) return post(stateFor(tokens));
     const seen = tokens.filter((token) => !isHidden(token));
     if (!seen.length) return post(stateFor(tokens, { secret: true }), gmIds());
-    // (The ground, an object's burst and a surface to leave go on the card everyone sees, once.)
+    // (Both carry the ground and an object's burst: whichever is applied first does it, once for both. A surface to leave is on the public one.)
     const shown = await post(stateFor(seen));
-    await post(stateFor(hidden, { secret: true, squares: [], to: undefined, changes: [], leave: [], burst: null, notes: [...(plan.notes ?? []), "Hidden creatures: only the GMs see this card."] }), gmIds());
+    await post(stateFor(hidden, { secret: true, leave: [], notes: [...(plan.notes ?? []), "Hidden creatures: only the GMs see this card."] }), gmIds());
     return shown;
 }
 
@@ -64,6 +64,11 @@ const degreeWords = (state) => Object.entries(state.degrees ?? {}).flatMap(([deg
 });
 
 export function cardHTML(state) {
+    // (A card that won't do anything: what it was, and why.)
+    if (state.rejected) return `<div class="pf2e-elements-card pf2e-elements-cancelled">
+        <header><strong>Cancelled: ${escapeHTML(state.title)}</strong></header>
+        <p class="pf2e-elements-note">${escapeHTML((state.notes ?? []).at(-1) ?? "This card does nothing.")}</p>
+    </div>`;
     const check = state.check ? `<p class="pf2e-elements-check">${state.check.basic ? "Basic " : ""}${STATISTICS[state.check.statistic] ?? state.check.statistic}${state.check.statistic === "reflex" ? " save" : ""}, DC ${state.check.dc}</p>` : "";
     const damage = (state.damage ?? []).length ? `<p class="pf2e-elements-damage">Damage: ${state.damage.map((part) => `<strong>${part.amount}</strong> ${escapeHTML(part.type)}${part.formula ? ` (${escapeHTML(part.formula)})` : ""}`).join(", ")}</p>` : "";
     const rows = state.targets.map((target) => {
@@ -159,12 +164,15 @@ const writeState = (message, state) => message.update({ content: cardHTML(state)
 
 // Everything that changes a card goes through its queue on the active GM's client, one at a time, each reading the card as the last one left
 // it: two saves at once both count, and two presses of Apply apply once.
-const queues = new WeakMap();
+// The cards of one plan (a public card and its GMs' card) share one queue, so one of them is never waiting on the other.
+const queues = new Map();
 const currentOf = (message) => game.messages?.get?.(message?.id) ?? message;
 export function onCardQueue(message, work) {
     const card = currentOf(message);
-    const next = (queues.get(card) ?? Promise.resolve()).catch(() => null).then(() => work(currentOf(card)));
-    queues.set(card, next);
+    const key = cardOf(card)?.group ?? card?.id;
+    const next = (queues.get(key) ?? Promise.resolve()).catch(() => null).then(() => work(currentOf(card)));
+    queues.set(key, next);
+    next.catch(() => null).then(() => { if (queues.get(key) === next) queues.delete(key); });
     return next;
 }
 
@@ -184,12 +192,13 @@ export async function onCardRequest(message) {
     await message.delete();
 }
 
-// The other cards of a group, given the same change (the GMs' half of a burst card is claimed with it).
+// The other cards of a group, given the same change (the GMs' half of a burst card is claimed with it). Only from inside the group's queue, which
+// they share: so written at once, never queued behind the work that calls this.
 async function markGroup(group, change, except = null) {
     if (!group) return;
     for (const other of game.messages.contents.slice(-60)) {
         const state = cardOf(other);
-        if (state?.group === group && other.id !== except) await onCardQueue(other, async (card) => writeState(card, { ...cardOf(card), ...change }));
+        if (state?.group === group && other.id !== except) await writeState(other, { ...state, ...change });
     }
 }
 
@@ -429,11 +438,12 @@ async function applyNow(message) {
     // (A card from before groundDone was kept: if anyone on it was applied, its ground was too.)
     const ground = scene && !state.groundDone && !(state.groundDone === undefined && state.targets.some((target) => target.applied));
     if (ground && state.to !== undefined && state.squares?.length) await paintSquares(scene, state.squares, state.to, { level, from: state.material });
-    if (ground) for (const change of state.changes ?? []) await paintSquares(scene, change.keys, change.to, { level, from: change.material });
+    if (ground) for (const change of state.changes ?? []) await paintSquares(scene, change.keys, change.to, { level, from: change.material, ages: change.ages ?? null });
     for (const { actor, token } of stuck) {
         await setState(actor, "icebound", true);
         await postEscape(token, state.check?.dc);
     }
     if (ground && state.burst) await finishBurst(scene, state);
+    if (ground) await markGroup(state.group, { groundDone: true }, message.id);
     await writeState(message, { ...state, targets, groundDone: state.groundDone || Boolean(scene), done: targets.every((target) => target.applied) });
 }

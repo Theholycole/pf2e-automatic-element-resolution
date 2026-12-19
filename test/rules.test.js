@@ -6,6 +6,7 @@ import { OBJECTS, burstFormula, burstPlan, goesOff, objectInfo, objectsOf, setOf
 import { STARTING_GROUND, STORMS, madnessPlan, pickWarnings, scatterPlan, stormInfo, strikePlan, swarmPlan, windPlan } from "../src/storms.js";
 import { fieldEffect, nextField } from "../src/fields.js";
 import { creaturePlans, elementsFrom, leavePlan, levelDC, mixOf, shareOf, surfacePlans } from "../src/reactions.js";
+import * as mixModule from "../src/reactions.js";
 import { carriedElements, enteredSquares, needsCard, pathSquares, trailPlans, weaknessPlan } from "../src/carry.js";
 import { environmentMaterial } from "../src/surfaces.js";
 import { rainPuddles, roundPlan, tickSurfaces } from "../src/ticks.js";
@@ -681,4 +682,41 @@ test("fire spreading into a gale over a wood floor makes an ember cloud", () => 
     assert.deepEqual(changes.find((change) => change.material === "gale"), { material: "gale", to: "embers", keys: ["1,0"], words: "Fire spreads into the gale, making ember cloud (1 square)." });
     assert.deepEqual(changes.find((change) => change.material === "woodfloor" && change.to === null)?.keys, ["1,0"], "the floor under it burned");
     assert.equal(changes.some((change) => change.to === "burning" && change.keys.includes("1,0")), false);
+});
+
+test("mixing while painting (review 12-19): what's on top decides; a floor stays under; a still surface never wipes out the brush", () => {
+    const { mixPlan } = mixModule;
+    const stone = { material: "stone", squares: ["0,0", "1,0", "2,0"] };
+    const wood = { material: "woodfloor", squares: ["5,0"] };
+    // (Burning on a stone floor: it lies on the stone. Wood furniture on stone: the same. Burning on a wood floor: on top of it, the floor stays.)
+    assert.deepEqual(mixPlan("burning", ["0,0"], [stone]), { mixes: [], left: ["0,0"] });
+    assert.deepEqual(mixPlan("woodfurniture", ["0,0"], [stone]), { mixes: [], left: ["0,0"] });
+    assert.deepEqual(mixPlan("burning", ["5,0"], [wood]), { mixes: [], left: ["5,0"] });
+    assert.deepEqual(mixPlan("water", ["0,0"], [stone]), { mixes: [], left: ["0,0"] }, "water on stone is a puddle, not mud");
+    // (On top: fire on grass burns; water on fire puts it out; the first region listed doesn't decide.)
+    const grass = { material: "grass", squares: ["1,0"] };
+    const puddle = { material: "water", squares: ["2,0"] };
+    assert.deepEqual(mixPlan("burning", ["1,0", "2,0", "0,0"], [stone, puddle, grass]), { mixes: [{ keys: ["1,0"], to: "burning", from: "grass" }, { keys: ["2,0"], to: "steam", from: "water" }], left: ["0,0"] });
+    assert.deepEqual(mixPlan("burning", ["1,0", "2,0", "0,0"], [grass, stone, puddle]).mixes.map((each) => each.to), ["burning", "steam"]);
+    // (Painting a floor never mixes.)
+    assert.deepEqual(mixPlan("stone", ["1,0"], [grass]), { mixes: [], left: ["1,0"] });
+    // (Directional: oil painted on water doesn't wash itself away; a gale on fire still makes embers.)
+    assert.equal(mixOf("oil", "water"), undefined);
+    assert.equal(mixOf("gale", "burning"), "embers");
+});
+
+test("wind (review 12-19): an expiring cloud fades and isn't carried; survivors keep their age; clouds meeting keep the younger; off the map is gone", () => {
+    const steam = { id: "s", material: "steam", squares: ["1,1", "2,1", "4,1"], ages: { "1,1": 1, "2,1": 0, "4,1": 0 } };
+    const { changes } = tickSurfaces([steam], { lives: { steam: 2 }, wind: { dx: 1, dy: 0 }, onMap: (key) => Number(key.split(",")[0]) < 5 });
+    assert.deepEqual(changes.find((change) => change.words.startsWith("Steam fades")).keys, ["1,1"]);
+    assert.deepEqual(changes.find((change) => change.words.startsWith("The wind")).keys, ["2,1", "4,1"], "only survivors move");
+    const landed = changes.find((change) => change.to === "steam");
+    assert.deepEqual(landed.keys, ["3,1"], "4,1 blew off the map");
+    assert.deepEqual(landed.ages, { "3,1": 1 }, "it keeps its age");
+    // (Two rounds: it fades after its life, wherever it went.)
+    const next = tickSurfaces([{ id: "s", material: "steam", squares: ["3,1"], ages: landed.ages }], { lives: { steam: 2 }, wind: { dx: 1, dy: 0 } });
+    assert.deepEqual(next.changes.map((change) => change.keys), [["3,1"]]);
+    // (A diagonal wind from two squares onto one: the younger age stays.)
+    const meet = tickSurfaces([{ id: "t", material: "toxic", squares: ["0,0", "1,0"], ages: { "0,0": 2, "1,0": 0 } }], { lives: { toxic: 9 }, wind: { dx: 1, dy: 0 } });
+    assert.deepEqual(meet.changes.find((change) => change.to === "toxic").ages, { "1,0": 3, "2,0": 1 });
 });

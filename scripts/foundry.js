@@ -145,8 +145,10 @@ async function splitShared(scene, region, level) {
     const data = region.toObject();
     delete data._id;
     const copies = scene.levels.contents.filter((other) => other.id !== level).map((other) => ({ ...foundry.utils.deepClone(data), ...levelData(scene, other.id) }));
-    if (copies.length) await scene.createEmbeddedDocuments("Region", copies);
+    const made = copies.length ? await scene.createEmbeddedDocuments("Region", copies) : [];
     await region.update(levelData(scene, level));
+    // (A Light surface's lights follow: each copy gets its own on its floor, and the original's move to its floor.)
+    for (const each of [...made, region]) await syncLights(each);
     return region;
 }
 
@@ -154,7 +156,8 @@ async function splitShared(scene, region, level) {
 // (by default, as levelOf says). A floor (wood, stone, metal) is a layer of its own: painting replaces only what's on the same layer, so water
 // can lie on a wood floor. from: what a reaction changed, which goes too (fire on a wood floor: the floor burns away). No material: erase from,
 // or with no from, everything there.
-export async function paintSquares(scene, keys, material, { lasting = false, level = levelOf(scene), from = null } = {}) {
+// ages: { key: rounds } for squares that keep the time they had (a cloud the wind moved).
+export async function paintSquares(scene, keys, material, { lasting = false, level = levelOf(scene), from = null, ages: kept = null } = {}) {
     const painted = new Set(keys);
     const layer = material ? layerOf(material) : null;
     const goes = (other) => other === from || (material ? layerOf(other) === layer : !from);
@@ -168,7 +171,7 @@ export async function paintSquares(scene, keys, material, { lasting = false, lev
     }
     if (!material) return;
     const here = ownSurfaces(scene, level).find((surface) => surface.material === material && (!level || surface.level === level));
-    const ages = Object.fromEntries(Object.entries(here?.ages ?? {}).filter(([key]) => !painted.has(key)));
+    const ages = { ...Object.fromEntries(Object.entries(here?.ages ?? {}).filter(([key]) => !painted.has(key))), ...(kept ?? {}) };
     const stays = (here?.lasting ?? []).filter((key) => !painted.has(key));
     await writeSquares(scene, material, [...(here?.squares ?? []), ...keys], { ages, lasting: lasting ? [...stays, ...keys] : stays }, level);
 }

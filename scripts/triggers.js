@@ -217,7 +217,13 @@ export async function onCombatUpdate(combat, change, options) {
         const d20 = () => Math.ceil(CONFIG.Dice.randomUniform() * 20);
         const settings = tickSettings();
         if (weather.hot) settings.lives.water = Math.ceil(settings.lives.water / 2);
-        const { ages, changes } = tickSurfaces(surfaces, { ...settings, d20, rain: weather.rain, wind: weather.wind, freezing: weather.freezing, fireLasts: stormFireLasts(scene) });
+        const onMap = (key) => {
+            const [column, row] = key.split(",").map(Number);
+            const size = scene.grid.size, rect = scene.dimensions?.sceneRect;
+            const x = (column + 0.5) * size, y = (row + 0.5) * size;
+            return !rect || (x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height);
+        };
+        const { ages, changes } = tickSurfaces(surfaces, { ...settings, d20, rain: weather.rain, wind: weather.wind, freezing: weather.freezing, fireLasts: stormFireLasts(scene), onMap });
         await writeAges(scene, ages);
         const plan = roundPlan(puddles ? [...changes, puddles] : changes, change.round - 1);
         if (plan && level) plan.title += ` (${scene.levels.get(level)?.name ?? "level"})`;

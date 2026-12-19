@@ -14,13 +14,17 @@ export async function syncLights(region) {
     const wanted = surfaceMaterial(region) === "light" && region.shapes.length ? region.shapes.filter((shape) => shape.type === "rectangle" && !shape.hole) : [];
     const size = scene.grid.size;
     const keyOf = (x, y) => `${Math.floor(x / size)},${Math.floor(y / size)}`;
-    const held = lightsOf(scene, region);
     const keep = new Set(wanted.map((shape) => keyOf(shape.x, shape.y)));
-    const stale = held.filter((light) => !keep.has(light.flags[MODULE_ID].square));
+    const floor = Number.isFinite(region.elevation?.bottom) ? region.elevation.bottom : 0;
+    const levels = [...(region.levels ?? [])].sort().join(",");
+    // (A light on another floor than its region now, as after splitting an old region per floor, is made again.)
+    const astray = (light) => (light.elevation ?? 0) !== floor || [...(light.levels ?? [])].sort().join(",") !== levels;
+    const all = lightsOf(scene, region);
+    const stale = all.filter((light) => !keep.has(light.flags[MODULE_ID].square) || astray(light));
     if (stale.length) await scene.deleteEmbeddedDocuments("AmbientLight", stale.map((light) => light.id));
+    const held = all.filter((light) => !stale.includes(light));
     const have = new Set(held.map((light) => light.flags[MODULE_ID].square));
     const reach = (scene.grid.distance || 5) * 0.75;
-    const floor = Number.isFinite(region.elevation?.bottom) ? region.elevation.bottom : 0;
     const add = wanted.filter((shape) => !have.has(keyOf(shape.x, shape.y))).map((shape) => ({
         x: shape.x + size / 2, y: shape.y + size / 2, elevation: floor, levels: [...(region.levels ?? [])], walls: true,
         config: { bright: reach, dim: 0, color: SURFACES.light.color, alpha: 0.3, luminosity: 0.5 },

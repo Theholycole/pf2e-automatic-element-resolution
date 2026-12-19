@@ -19,16 +19,20 @@ const ENDINGS = { water: "Water dries up", steam: "Steam fades", burning: "Fire 
 // → { ages: { surface id (else material): { key: rounds } }, changes: [{ material, to, keys, words }] }
 // rain: wet precipitation douses flames (GM Core), true or the set of squares it falls on: those that can go out do, and none spread there.
 // It also counts as water there, and freezing as cold.
-// wind: { dx, dy }, clouds drift a square that way. freezing: a set of squares where standing water freezes. fireLasts: fires don't burn out.
-export function tickSurfaces(surfaces, { lives = DEFAULT_LIVES, spreadDC = SPREAD_DC, d20 = () => 10, rain = false, wind = null, freezing = null, fireLasts = false } = {}) {
+// wind: { dx, dy }, clouds drift a square that way: only what's still there after this round's ageing moves, keeping its age; two clouds meeting
+// keep the younger; a cloud blown onto a square that stays put, or off the map (onMap says no), is gone. freezing: a set of squares where standing
+// water freezes. fireLasts: fires don't burn out.
+export function tickSurfaces(surfaces, { lives = DEFAULT_LIVES, spreadDC = SPREAD_DC, d20 = () => 10, rain = false, wind = null, freezing = null, fireLasts = false, onMap = () => true } = {}) {
     const ages = {};
     const changes = [];
+    const gone = new Map();
     for (const { id, material, squares, ages: before = {}, lasting = [] } of surfaces) {
         const life = fireLasts && material === "burning" ? 0 : lives[material] ?? 0;
         const stays = new Set(lasting);
         const grown = Object.fromEntries(squares.map((key) => [key, (before[key] ?? 0) + 1]));
         ages[id ?? material] = grown;
         const ended = life > 0 ? squares.filter((key) => !stays.has(key) && grown[key] >= life) : [];
+        gone.set(id ?? material, new Set(ended));
         if (ended.length) changes.push({ material, to: null, keys: ended, words: `${ENDINGS[material] ?? `${SURFACES[material]?.label ?? material} fades`} (${countOf(ended)}).` });
     }
     if (freezing) {
@@ -36,9 +40,19 @@ export function tickSurfaces(surfaces, { lives = DEFAULT_LIVES, spreadDC = SPREA
         if (keys.length) changes.push({ material: "water", to: "ice", keys, words: `The cold freezes the water (${countOf(keys)}).` });
     }
     if (wind) {
-        for (const { material, squares, lasting = [] } of surfaces.filter((surface) => SURFACES[surface.material]?.drifts)) {
-            const moving = squares.filter((key) => !lasting.includes(key));
-            if (moving.length) changes.push({ material, to: null, keys: moving, words: `The wind carries the ${SURFACES[material].label.toLowerCase()}.` }, { material, to: material, keys: movedSquares(moving, wind.dx, wind.dy), words: "" });
+        for (const { id, material, squares, lasting = [] } of surfaces.filter((surface) => SURFACES[surface.material]?.drifts)) {
+            const ended = gone.get(id ?? material);
+            const grown = ages[id ?? material];
+            const moving = squares.filter((key) => !lasting.includes(key) && !ended.has(key));
+            if (!moving.length) continue;
+            const landed = new Map();
+            for (const [index, key] of movedSquares(moving, wind.dx, wind.dy).entries()) {
+                if (lasting.includes(key) || !onMap(key)) continue;
+                const age = grown[moving[index]];
+                if (!landed.has(key) || age < landed.get(key)) landed.set(key, age);
+            }
+            changes.push({ material, to: null, keys: moving, words: `The wind carries the ${SURFACES[material].label.toLowerCase()}.` });
+            if (landed.size) changes.push({ material, to: material, keys: [...landed.keys()], ages: Object.fromEntries(landed), words: "" });
         }
     }
     const wet = rain === true ? () => true : rain ? (key) => rain.has(key) : () => false;
