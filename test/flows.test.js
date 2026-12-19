@@ -36,6 +36,8 @@ function world({ size = 10 } = {}) {
     Object.defineProperty(levels, "contents", { get: () => [...levels.values()] });
     // (A fresh id each time: the module keeps per-scene state, such as object claims and the sky.)
     const scene = { id: `scene${++ids}`, grid: { size: 100, distance: 5 }, levels, regions: collection(), tokens: collection(), lights: collection(), walls: collection(), flags: {}, dimensions: { sceneRect: { x: 0, y: 0, width: size * 100, height: size * 100 }, width: size * 100, height: size * 100 }, update: async () => {} };
+    scene.setFlag = async (scope, key, value) => { scene.flags[scope] ??= {}; scene.flags[scope][key] = structuredClone(value); };
+    scene.unsetFlag = async (scope, key) => { delete scene.flags[scope]?.[key]; };
     scene.createEmbeddedDocuments = async (type, data) => (type === "Region" ? data.map((entry) => makeRegion(scene, entry)) : []);
     scene.deleteEmbeddedDocuments = async () => [];
     globalThis.canvas = { scene, level: levels.get("base") };
@@ -606,4 +608,57 @@ test("a token moving between floors counts on its new floor at once (Foundry 14'
     const token = addToken(scene, "Mover", "base");
     token._source = { x: token.x, y: token.y, elevation: 15, level: "roof" };
     assert.equal(M.levelOf(scene, token), "roof");
+});
+
+test("rain Wet after quick moves ends as the last place calls for, both ways, and Wet from elsewhere stays (review m3)", { skip }, async () => {
+    const { scene } = world();
+    scene.flags[M.env.ENVIRONMENT_ID] = { environment: { state: { precipitation: { level: "heavy", kind: "rain" } } } };
+    const mover = addToken(scene, "Mover", "roof");
+    const effects = mover.actor.itemTypes.effect;
+    effects.push({ id: "other", slug: "elements-wet", flags: {} });
+    let gate = null;
+    const waitGate = () => (gate ? gate.promise : null);
+    mover.actor.createEmbeddedDocuments = async (_, data) => {
+        await waitGate();
+        for (const entry of data) effects.push({ id: `e${++ids}`, ...entry });
+        return data;
+    };
+    mover.actor.deleteEmbeddedDocuments = async (_, list) => {
+        await waitGate();
+        for (const id of list) effects.splice(effects.findIndex((effect) => effect.id === id), 1);
+        return list;
+    };
+    const hold = () => { let release; gate = { promise: new Promise((resolve) => { release = resolve; }) }; return () => { gate = null; release(); }; };
+    const rainWet = () => effects.filter((effect) => effect.flags?.[MOD]?.rain).length;
+    // (The other Wet makes it count as wet already: take it off for the rain's own to go on.)
+    effects.splice(0, 1);
+    M.env.forgetSky();
+    // Up on the roof, the Wet being added slowly; straight back down meanwhile.
+    let release = hold();
+    const first = M.env.syncRain(scene);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    mover.level = "base";
+    const second = M.env.syncRain(scene);
+    release();
+    await Promise.all([first, second]);
+    assert.equal(rainWet(), 0, "downstairs: no rain Wet left");
+    // Downstairs with the rain's Wet being taken off slowly; straight back up meanwhile.
+    mover.level = "roof";
+    await M.env.syncRain(scene);
+    assert.equal(rainWet(), 1);
+    mover.level = "base";
+    release = hold();
+    const third = M.env.syncRain(scene);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    mover.level = "roof";
+    const fourth = M.env.syncRain(scene);
+    release();
+    await Promise.all([third, fourth]);
+    assert.equal(rainWet(), 1, "back on the roof: one rain Wet");
+    // Wet from something else isn't the rain's to take off.
+    mover.level = "base";
+    effects.push({ id: "potion", slug: "elements-wet", flags: {} });
+    await M.env.syncRain(scene);
+    assert.equal(rainWet(), 0);
+    assert.ok(effects.some((effect) => effect.id === "potion"));
 });

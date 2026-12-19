@@ -81,3 +81,9 @@ Changes made from reviews, what each one taught, and the test that keeps it fixe
 - *Lesson:* in update hooks, read a token's stored (`_source`) position and floor, not its prepared one.
 - *Test:* "a token moving between floors counts on its new floor at once…".
 - *Live:* ground 0, up 1, down 0, up 1; walked under a new upstairs roof 0, out 1, back under 0; roof removed 1.
+
+## Milestone 4 (Astra's m3 review: my share, 1 finding; initial findings 10–12)
+
+**Rain Wet after quick moves.** syncRain runs one at a time per scene. A call while one is running asks for one more run afterwards, which reads the state as it is then, so the last place a creature moved to decides. Only rain-owned Wet is added or removed.
+- *Lesson:* a refresh triggered by events must coalesce into "one more run on the latest state", never run alongside an older one.
+- *Test:* "rain Wet after quick moves…" covers a slow add then moving down, a slow remove then moving up, and Wet from a potion kept.

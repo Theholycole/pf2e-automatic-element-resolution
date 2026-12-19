@@ -27,6 +27,9 @@ function squaresOfRegion(region) {
     return keys;
 }
 
+// The environment module's terrain regions (for Undo: a hole cut in one is put back).
+export const environmentRegions = (scene) => [...(scene?.regions ?? [])].filter((region) => environmentMaterial(terrainOf(region)));
+
 // Its terrain as surfaces, without the squares painted over. They don't age; those that can change are lasting until something does it.
 export function environmentSurfaces(scene, painted = new Set(), level = null) {
     const surfaces = [];
@@ -136,8 +139,32 @@ const fromRain = (actor) => (actor?.itemTypes?.effect ?? []).filter((effect) => 
 const adding = new Set();
 
 // Soaked (the core's rule: heavy wet precipitation, unless sheltered) means Wet for as long as it lasts. Wet from anything else is left alone.
-export async function syncRain(scene) {
-    if (!scene) return;
+// One at a time per scene, and never stale: a call while one runs asks for one more run after it, which reads the state as it is then. So quick
+// moves (up to the roof and straight back down) end with the Wet the last place calls for.
+const rainRuns = new Map();
+export function syncRain(scene) {
+    if (!scene) return Promise.resolve();
+    const running = rainRuns.get(scene.id);
+    if (running) {
+        running.again = true;
+        return running.done;
+    }
+    const run = { again: false };
+    run.done = (async () => {
+        try {
+            do {
+                run.again = false;
+                await syncRainNow(scene);
+            } while (run.again);
+        } finally {
+            rainRuns.delete(scene.id);
+        }
+    })();
+    rainRuns.set(scene.id, run);
+    return run.done;
+}
+
+async function syncRainNow(scene) {
     const data = environmentData(scene);
     const state = normalizeState(data.state ?? {});
     const sheltered = new Set(data.sheltered ?? []);
