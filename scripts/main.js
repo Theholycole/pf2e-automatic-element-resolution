@@ -61,8 +61,9 @@ Hooks.on("updateCombat", safely(stormTurn));
 Hooks.on("updateActor", safely(onObjectHurt));
 Hooks.on("updateCombat", safely(healingGroundTurn));
 Hooks.on("moveToken", safely(onTokenMoved));
-// (In or out of shelter, or up or down a floor: the rain's Wet follows at once, from the sky already worked out.)
-Hooks.on("moveToken", safely((token) => isActiveGM() && syncRain(token.parent)));
+// (In or out of shelter, or up or down a floor: the rain's Wet follows at once, from the sky already worked out. updateToken, not moveToken: a
+// change of floor alone isn't a move.)
+Hooks.on("updateToken", safely((token, change) => isActiveGM() && ["x", "y", "level", "elevation", "width", "height"].some((key) => key in (change ?? {})) && syncRain(token.parent)));
 Hooks.on("moveToken", safely((token) => releaseFromIce(token.parent)));
 Hooks.on("updateRegion", safely((region) => releaseFromIce(region.parent)));
 Hooks.on("deleteRegion", safely((region) => releaseFromIce(region.parent)));

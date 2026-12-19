@@ -57,7 +57,9 @@ export const surfaceRegions = (scene) => [...(scene?.regions ?? [])].filter((reg
 export const hasLevels = (scene) => (scene?.levels?.size ?? 0) > 1;
 export const levelOf = (scene, token = null) => {
     if (!hasLevels(scene)) return null;
-    const own = (token?.document ?? token)?.level;
+    // (Its stored level: Foundry 14's prepared one lags behind while it moves between floors, as x and y do.)
+    const document = token?.document ?? token;
+    const own = document?._source?.level ?? document?.level;
     if (own && scene.levels.has(own)) return own;
     if (globalThis.canvas?.scene === scene && canvas.level?.id) return canvas.level.id;
     return scene.initialLevel?.id ?? scene.levels.contents[0]?.id ?? null;

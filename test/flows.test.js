@@ -600,3 +600,10 @@ test("a mixed burst stays linked past 60 chat messages: the late half doesn't pa
     assert.equal(b.hero.actor.hits, 1);
     assert.equal(M.surfacesOf(b.scene, "base").length, 0);
 });
+
+test("a token moving between floors counts on its new floor at once (Foundry 14's prepared level lags behind its stored one)", { skip }, async () => {
+    const { scene } = world();
+    const token = addToken(scene, "Mover", "base");
+    token._source = { x: token.x, y: token.y, elevation: 15, level: "roof" };
+    assert.equal(M.levelOf(scene, token), "roof");
+});

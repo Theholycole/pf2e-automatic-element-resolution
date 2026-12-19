@@ -76,3 +76,8 @@ Changes made from reviews, what each one taught, and the test that keeps it fixe
 **Linked cards past 60 messages.** Group and competing-preview lookups scan the whole chat log, so links survive chatter and reloads. *Test:* "a mixed burst stays linked past 60 chat messages…".
 
 **Inline spell areas (9).** With only an item UUID, traits, slug and name come from the item. A shape with neither does nothing. *Test:* "spell areas (review 12-19, finding 9)…".
+
+**Wet on moving between floors (live).** moveToken doesn't fire for a change of floor alone, so rain refreshes on updateToken (x, y, level, elevation, size). And while a token moves, Foundry 14's prepared `level` lags behind its stored one, so `levelOf` reads `_source.level`, as `creatureOf` already did for x, y and elevation.
+- *Lesson:* in update hooks, read a token's stored (`_source`) position and floor, not its prepared one.
+- *Test:* "a token moving between floors counts on its new floor at once…".
+- *Live:* ground 0, up 1, down 0, up 1; walked under a new upstairs roof 0, out 1, back under 0; roof removed 1.
