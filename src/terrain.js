@@ -45,6 +45,9 @@ export function terrainRules(material, { dc = null } = {}) {
         case "ice": return fromFeature(material, "ice", dc);
         case "plants": return fromFeature(material, "undergrowth-light", dc);
         case "thicket": return fromFeature(material, "undergrowth-heavy", dc);
+        case "blighted": return { ...bare, summary: ["These flowers no longer heal. Vitality restores them."] };
+        case "quiet": return { ...bare, summary: ["Safe until the next ground update, then deathly ground returns. Light or vitality cleanses it."] };
+        case "shards": return { ...fromFeature(material, "rubble", dc), summary: ["Difficult terrain until the next ground update. Fire melts the shards into water."] };
         case "mud": return fromFeature(material, "bog-shallow", dc);
         case "rubble": return fromFeature(material, "rubble", dc);
         case "oil": return { ...bare, balance: { statistics: ["reflex", "acrobatics"], dc, note: "A creature that Steps or Crawls doesn't check: skip this card." }, summary: ["Moving onto it: Reflex or Acrobatics to Balance, as Grease."] };

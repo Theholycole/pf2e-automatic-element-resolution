@@ -2,6 +2,9 @@
 // are one body, which is what lightning runs along and what a flame lights. Pure.
 
 export const SURFACES = {
+    blighted: { label: "Blighted flowers", color: "#805077", flammable: true },
+    shards: { label: "Frost shards", color: "#9cdaed" },
+    quiet: { label: "Quiet passage", color: "#a69ec8" },
     water: { label: "Water", color: "#3f7fd6", conducts: true },
     metal: { label: "Metal floor", color: "#8a8f98", conducts: true, manMade: true, floor: true },
     oil: { label: "Oil", color: "#4a3b22", flammable: true },
@@ -46,7 +49,7 @@ export const SURFACES = {
 // The traits a surface shares with a creature's weakness or resistance, among PF2e's types. Burning and deathly ground aren't here: their damage
 // is already fire and void.
 export const SURFACE_TRAITS = {
-    water: ["water"], steam: ["water"], ice: ["cold", "water"], mud: ["water", "earth"], rubble: ["earth"], plants: ["plant", "wood"], thicket: ["plant", "wood"],
+    blighted: ["plant", "wood"], shards: ["cold"], quiet: [], water: ["water"], steam: ["water"], ice: ["cold", "water"], mud: ["water", "earth"], rubble: ["earth"], plants: ["plant", "wood"], thicket: ["plant", "wood"],
     metal: ["metal"], light: ["light"], life: ["vitality"], sand: ["earth"], snow: ["cold", "water"], bramble: ["plant", "wood"], grass: ["plant", "wood"], flowers: ["plant", "wood"],
     gale: ["air"], frostfog: ["cold", "water"], dust: ["earth", "air"], acid: ["poison"], glass: ["earth"],
     woodfloor: ["wood"], straw: ["plant", "wood"], stone: ["earth"], sewage: ["water", "poison"], woodfurniture: ["wood"], stonefurniture: ["earth"], metalfurniture: ["metal"], twister: ["air"]

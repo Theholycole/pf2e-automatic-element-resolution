@@ -19,9 +19,9 @@ const puddle = { id: "water", material: "water", squares: row(0, 0, 3) };
 const goblin = (id, column, extra = {}) => ({ id, squares: [squareKey(column, 0)], elevation: 0, ...extra });
 
 test("elements: from damage types and traits; persistent damage isn't part of the amount", () => {
-    assert.deepEqual(elementsFrom({ damage: [{ type: "electricity", total: 10 }, { type: "piercing", total: 4 }] }), [{ element: "electricity", amount: 10 }]);
-    assert.deepEqual(elementsFrom({ damage: [{ type: "fire", total: 3, persistent: true }] }), [{ element: "fire", amount: 0 }]);
-    assert.deepEqual(elementsFrom({ traits: ["water", "manipulate"] }), [{ element: "water", amount: 0 }]);
+    assert.deepEqual(elementsFrom({ damage: [{ type: "electricity", total: 10 }, { type: "piercing", total: 4 }] }), [{ element: "electricity", amount: 10, causes: ["electricity damage"] }]);
+    assert.deepEqual(elementsFrom({ damage: [{ type: "fire", total: 3, persistent: true }] }), [{ element: "fire", amount: 0, causes: ["fire damage"] }]);
+    assert.deepEqual(elementsFrom({ traits: ["water", "manipulate"] }), [{ element: "water", amount: 0, causes: ["water trait"] }]);
 });
 
 test("a body: squares joined through the set, within reach", () => {
@@ -203,8 +203,8 @@ test("Leave a puddle: on a soaked creature's squares unless it's aloft; on an ar
 });
 
 test("a creature carries its traits and its persistent damage's types, and only elements", () => {
-    assert.deepEqual(carriedElements({ traits: ["fire", "elemental"] }), [{ element: "fire", amount: 0 }]);
-    assert.deepEqual(carriedElements({ traits: ["humanoid"], persistent: ["fire", "bleed"] }), [{ element: "fire", amount: 0 }]);
+    assert.deepEqual(carriedElements({ traits: ["fire", "elemental"] }), [{ element: "fire", amount: 0, causes: ["fire trait"] }]);
+    assert.deepEqual(carriedElements({ traits: ["humanoid"], persistent: ["fire", "bleed"] }), [{ element: "fire", amount: 0, causes: ["fire trait"] }]);
     assert.deepEqual(carriedElements({ traits: ["goblin"] }), []);
 });
 
@@ -255,7 +255,7 @@ test("rain: fires go out unless they're lasting, and none spread", () => {
 
 test("new elements: words and aliases", () => {
     assert.deepEqual(elementsFrom({ traits: ["plant", "shadow", "death", "goblin"] }).map(({ element }) => element), ["wood", "darkness", "void"]);
-    assert.deepEqual(elementsFrom({ damage: [{ type: "acid", total: 6 }] }), [{ element: "acid", amount: 6 }]);
+    assert.deepEqual(elementsFrom({ damage: [{ type: "acid", total: 6 }] }), [{ element: "acid", amount: 6, causes: ["acid damage"] }]);
 });
 
 test("the chart's reactions change the ground as written", () => {
@@ -400,10 +400,10 @@ test("leaving a surface: every element's own, Sow for wood", () => {
 });
 
 test("objects: a barrel and a natural one for each element, set off by what they should be", () => {
-    const elements = new Set(Object.values(OBJECTS).map((object) => object.element));
+    const elements = new Set(Object.values(OBJECTS).filter(o => !o.interactive).map((object) => object.element));
     assert.equal(elements.size, 15);
     assert.equal(objectsOf(true).length, 15);
-    assert.equal(objectsOf(false).length, 15);
+    assert.equal(objectsOf(false).filter(o => !o.interactive).length, 15);
     const barrel = OBJECTS["fire-barrel"];
     assert.equal(setOff(barrel, [{ element: "fire" }]), true);
     assert.equal(setOff(barrel, [{ element: "water" }]), false);

@@ -2,34 +2,50 @@
 // comments name the official text a row leans on. Pure: the Foundry side reads the world into plain data and carries out the plan.
 
 import { SURFACES, bodyFrom, burstSquares, exposedSurfaces, layerOf, movedSquares, onTop, touches } from "./surfaces.js";
+import { specialPlans } from "./interactions.js";
 import { SURFACE_ELEMENTS, breaksSurface } from "./matchups.js";
 
 export const DEFAULTS = { conductFraction: 0.5, conductReach: 30 };
 
 // A damage roll or an effect's traits, as elements: [{ element, amount }]. Persistent damage doesn't count toward the amount.
-const ELEMENT_WORDS = { electricity: "electricity", fire: "fire", cold: "cold", water: "water", air: "air", earth: "earth", wood: "wood", plant: "wood", metal: "metal", poison: "poison", acid: "acid", sonic: "sonic", light: "light", darkness: "darkness", shadow: "darkness", void: "void", death: "void", vitality: "vitality", healing: "vitality" };
+const ELEMENT_WORDS = { time: "time", force: "force", mind: "mind", mental: "mind", body: "body", spirit: "spirit", music: "music", space: "space", electricity: "electricity", fire: "fire", cold: "cold", water: "water", air: "air", earth: "earth", wood: "wood", plant: "wood", metal: "metal", poison: "poison", acid: "acid", sonic: "sonic", light: "light", darkness: "darkness", shadow: "darkness", void: "void", death: "void", vitality: "vitality", healing: "vitality" };
 export function elementsFrom({ damage = [], traits = [] } = {}) {
     const amounts = new Map();
+    const causes = new Map();
+    function record(element, label) {
+        if (!causes.has(element)) causes.set(element, new Set());
+        causes.get(element).add(label);
+    }
     for (const part of damage) {
         const element = ELEMENT_WORDS[part.type];
         if (!element) continue;
+        record(element, part.type + " damage");
         amounts.set(element, (amounts.get(element) ?? 0) + (part.persistent ? 0 : Number(part.total) || 0));
     }
     for (const trait of traits) {
         const element = ELEMENT_WORDS[trait];
+        if (element) record(element, trait + " trait");
         if (element && !amounts.has(element)) amounts.set(element, 0);
     }
-    return [...amounts].map(([element, amount]) => ({ element, amount }));
+    return [...amounts].map(([element, amount]) => ({ element, amount, causes: [...causes.get(element)] }));
 }
 
 // Element on a surface. to: the body becomes this material (null: gone). conduct: halved damage to the others on it. hazard: its own
 // damage, from GM Core's environmental table. check: on a save, what each degree adds.
 export const SURFACE_REACTIONS = [
+    { key: "quiet-passage", element: "spirit", surfaces: ["death"], title: "Quiet passage until the next ground update", to: "quiet", notTrail: true },
+    { key: "clear-quiet", element: "light", surfaces: ["quiet"], title: "Light cleanses the passage", to: null },
+    { key: "restore-quiet", element: "vitality", surfaces: ["quiet"], title: "Life cleanses the passage", to: null },
+    { key: "flatten", element: "air", surfaces: ["grass"], title: "Wind flattens the tall grass", to: null },
+    { key: "trample", element: "body", surfaces: ["thicket"], title: "Beat a trail through the thicket", to: "plants", notTrail: true },
+    { key: "dry-straw", element: "void", surfaces: ["thicket", "grass"], title: "The {surface} withers into dry straw", to: "straw" },
+    { key: "freeze-grass", element: "cold", surfaces: ["grass"], title: "Tall grass freezes into brittle shards", to: "shards" },
+    { key: "melt-shards", element: "fire", surfaces: ["shards"], title: "The frost shards melt into water", to: "water" },
     // (Nothing official for water. Shocking Grasp and Thunderstrike are hard on metal armor.)
     { key: "conduct", element: "electricity", surfaces: ["water", "metal", "sewage", "metalfurniture", "mud"], title: "Lightning through the {surface}", conduct: true },
     // (Oil, 1 pint: 1d6 fire on a splash. The Oil Explosion hazard: basic Reflex for everyone there.)
     { key: "ignite-oil", element: "fire", surfaces: ["oil"], title: "The oil catches fire", to: "burning", hazard: true, persistentOnFailure: "1d6" },
-    { key: "ignite-plants", element: "fire", surfaces: ["plants", "thicket", "grass", "bramble", "flowers", "woodfloor", "straw", "woodfurniture"], title: "Fire catches in the {surface}", to: "burning" },
+    { key: "ignite-plants", element: "fire", surfaces: ["plants", "thicket", "grass", "bramble", "flowers", "blighted", "woodfloor", "straw", "woodfurniture"], title: "Fire catches in the {surface}", to: "burning" },
     // (Mist, for the cloud's concealment.)
     { key: "boil", element: "fire", surfaces: ["water"], title: "The water boils into steam", to: "steam" },
     { key: "melt", element: "fire", surfaces: ["ice"], title: "The ice melts", to: "water" },
@@ -79,8 +95,10 @@ export const SURFACE_REACTIONS = [
     { key: "dilute", element: "water", surfaces: ["acid"], title: "The water dilutes the acid", to: "water" },
     { key: "tangle", element: "wood", surfaces: ["grass"], title: "The grass knots into brambles", to: "bramble" },
     { key: "bloom", element: "vitality", surfaces: ["plants", "grass", "thicket", "bramble", "mud"], title: "The {surface} bursts into flower", to: "flowers" },
-    { key: "wilt", element: "poison", surfaces: ["flowers", "grass", "bramble"], title: "Poison kills the plants", to: null },
-    { key: "frost-grass", element: "cold", surfaces: ["grass", "flowers", "bramble"], title: "Frost kills the plants", to: null },
+    { key: "spoil-flowers", element: "poison", surfaces: ["flowers"], title: "Poison stops the flowers from healing", to: "blighted" },
+    { key: "revive-flowers", element: "vitality", surfaces: ["blighted"], title: "The flowers heal again", to: "flowers" },
+    { key: "wilt", element: "poison", surfaces: ["grass", "bramble"], title: "Poison kills the plants", to: null },
+    { key: "frost-grass", element: "cold", surfaces: ["flowers", "blighted", "bramble"], title: "Frost kills the plants", to: null },
     { key: "water-grass", element: "water", surfaces: ["grass"], title: "The grass thickens", to: "thicket" },
     // Clouds and air.
     { key: "fan", element: "fire", surfaces: ["gale", "twister"], title: "The {surface} fans into an ember cloud", to: "embers" },
@@ -112,8 +130,8 @@ export const SURFACE_REACTIONS = [
     { key: "spark-cloud", element: "electricity", surfaces: ["toxic"], title: "A spark explodes the poison cloud", to: "embers", hazard: true },
     { key: "flash-dust", element: "fire", surfaces: ["dust"], title: "The dust cloud flashes into flame", to: "burning", hazard: true },
     { key: "wash-oil", element: "water", surfaces: ["oil"], title: "The water washes the oil away", to: null },
-    { key: "wither-plants", element: "void", surfaces: ["plants", "grass", "flowers", "thicket", "bramble"], title: "The {surface} withers away", to: null },
-    { key: "eat-plants", element: "acid", surfaces: ["plants", "grass", "flowers", "woodfloor", "woodfurniture"], title: "The acid eats the {surface} away", to: null },
+    { key: "wither-plants", element: "void", surfaces: ["plants", "flowers", "blighted", "bramble"], title: "The {surface} withers away", to: null },
+    { key: "eat-plants", element: "acid", surfaces: ["plants", "grass", "flowers", "blighted", "woodfloor", "woodfurniture"], title: "The acid eats the {surface} away", to: null },
     { key: "soak-up", element: "earth", surfaces: ["oil", "acid"], title: "The earth soaks up the {surface}", to: null },
     { key: "smother-coals", element: "earth", surfaces: ["coals"], title: "The earth smothers the coals", to: null },
     { key: "bake-mud", element: "fire", surfaces: ["mud"], title: "The fire bakes the mud dry", to: null },
@@ -166,10 +184,14 @@ export function surfacePlans(event) {
     const { conductFraction, conductReach } = { ...DEFAULTS, ...settings };
     const plans = [];
     for (const { element, amount } of elements) {
+        plans.push(...specialPlans(element, surfaces, event));
         for (const reaction of SURFACE_REACTIONS.filter((row) => row.element === element)) {
             if (local && reaction.notTrail) continue;
-            for (const material of reaction.surfaces) {
-                const squares = surfaces.filter((surface) => surface.material === material && (reaction.conduct || !surface.fixed)).flatMap((surface) => surface.squares);
+            // All exposed conductors are one weighted graph, even at material boundaries.
+            const conductors = reaction.conduct ? surfaces.filter(s => reaction.surfaces.includes(s.material)) : null;
+            const first = conductors?.find(s => s.squares.some(key => contact.includes(key)));
+            for (const material of reaction.conduct ? (first ? [first.material] : []) : reaction.surfaces) {
+                const squares = (conductors ?? surfaces.filter(s => s.material === material && !s.fixed)).flatMap(s => s.squares);
                 const reach = reaction.conduct ? conductReach : Infinity;
                 // (Lightning doesn't pass a wall: blocked, from the Foundry side, says where one stands between two squares.)
                 const body = bodyFrom(contact, squares, reach, reaction.conduct ? blocked : null);
@@ -193,6 +215,9 @@ export function surfacePlans(event) {
                     plan.check = { statistic: "reflex", basic: true, dc };
                     plan.penalties = Object.fromEntries(inBody.filter((creature) => creature.metalArmor).map((creature) => [creature.id, { value: -1, label: "Metal armor" }]));
                     plan.conducted = true;
+                    plan.distances = Object.fromEntries(inBody.map(c => [c.id, Math.min(...c.squares.map(k => body.get(k) ?? Infinity))]));
+                    plan.reach = conductReach;
+                    if (conductors.some(s => s.material !== material && s.squares.some(k => body.has(k)))) plan.title = "Lightning through connected conductors";
                     // (Soaked through: all of it, and shocked if it fails. Setting things up should pay.)
                     plan.doubled = inBody.filter((creature) => creature.wet).map((creature) => creature.id);
                     plan.degrees = { failure: { condition: "shocked" }, criticalFailure: { condition: "shocked" } };
@@ -232,6 +257,14 @@ export function surfacePlans(event) {
             if (keys.length) plans.push({ key: `chart-${material}`, element, material, title: `The ${(SURFACES[material]?.label ?? material).toLowerCase()} gives way to ${element}`, squares: keys, to: null, targets: [], damage: [], check: null, degrees: {}, notes: [] });
         }
     }
+    return withCauses(plans, elements);
+}
+
+function withCauses(plans, elements) {
+    for (const plan of plans) {
+        const causes = elements.find(e => e.element === plan.element)?.causes;
+        if (causes?.length) plan.causes = causes;
+    }
     return plans;
 }
 
@@ -254,7 +287,7 @@ export function creaturePlans({ elements = [], creature, dc = null }) {
             });
         }
     }
-    return plans;
+    return withCauses(plans, elements);
 }
 
 // An effect's area: the card that offers to leave its element's surface on the bare squares (none: no card).

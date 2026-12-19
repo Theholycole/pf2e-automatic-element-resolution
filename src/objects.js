@@ -17,6 +17,9 @@ const pair = (element, type, surface, triggers, barrel, natural, feet = 10) => [
 ];
 
 export const OBJECTS = Object.fromEntries([
+    { key: "music-bell", label: "Answering bell", element: "music", triggers: ["music"], interactive: true, natural: false, img: BARREL, hardness: 5, hp: 20, tint: "#c99838", feet: 5, hint: "Play a melody to signal the nearest other bell on this floor." },
+    { key: "body-gate", label: "Overgrown gate", element: "body", triggers: ["body"], interactive: true, natural: false, img: LEAF, hardness: 5, hp: 20, tint: "#76ac5d", feet: 5, hint: "Use Body to clear rubble and thin thickets within 5 feet." },
+    { key: "space-anchor", label: "Space anchor", element: "space", triggers: ["space"], interactive: true, natural: false, img: CRYSTAL, hardness: 5, hp: 20, tint: "#bc90db", feet: 5, hint: "Move one adjacent patch of steam to an open square beside the nearest other anchor on this floor." },
     ...pair("fire", "fire", "burning", ["fire", "electricity"], { label: "Oil barrel", tint: "#c9642b" }, { label: "Pitch pine", img: LEAF, tint: "#e29a4a" }, 15),
     ...pair("water", "bludgeoning", "water", ["electricity", "earth"], { label: "Water barrel", tint: "#3f7fd6" }, { label: "Spring stone", img: STONE, tint: "#7fb6e8", hardness: 10, hp: 40 }),
     ...pair("cold", "cold", "ice", ["fire", "sonic", "metal"], { label: "Frost barrel", tint: "#9fd8ee" }, { label: "Icicle cluster", img: CRYSTAL, tint: "#c9eefc" }),
@@ -41,12 +44,14 @@ export const burstFormula = (level) => `${BURST_DICE[Math.max(0, Math.min(BURST_
 
 // What the Elements window says about it.
 export function objectInfo(object, level) {
+    if (object.interactive) return { title: object.label, lines: [object.hint, "Reusable. No burst or damage."] };
     const leaves = object.surface ? ` It leaves ${SURFACES[object.surface].label.toLowerCase()}.` : "";
     return { title: object.label, lines: [`At level ${level}: ${burstFormula(level)} ${object.type} in ${object.feet} feet, basic Reflex.${leaves}`, `Hardness ${object.hardness}, ${object.hp} Hit Points. ${object.triggers.map((word, index) => (index ? word : `${word[0].toUpperCase()}${word.slice(1)}`)).join(" or ")} sets it off, however little it deals.`] };
 }
 
 // What an object does when it goes: a save for those within reach, the ground, and a chain to whatever else this sets off.
 export function burstPlan(object, tokenId, centres, creatures, { dc = null, formula = null, name = object.label } = {}) {
+    if (object.interactive) return null;
     const squares = burstSquares(centres, object.feet);
     return {
         key: "burst", element: object.element, title: `The ${name.toLowerCase()} bursts`, targets: creatures.filter((creature) => creature.id !== tokenId && touches(creature, squares)).map((creature) => creature.id),

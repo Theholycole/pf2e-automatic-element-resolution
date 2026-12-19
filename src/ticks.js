@@ -4,7 +4,8 @@
 import { SURFACE_REACTIONS, mixOf } from "./reactions.js";
 import { SURFACES, exposedSurfaces, layerOf, movedSquares, squareKey, squareOf } from "./surfaces.js";
 
-export const DEFAULT_LIVES = { water: 10, steam: 2, burning: 3, embers: 3, toxic: 3, miasma: 3, frostfog: 3, dust: 3, gale: 3, twister: 3 };
+import { DEFAULT_LIVES, expiredTo, lifetime } from "./interactions.js";
+export { DEFAULT_LIVES };
 export const SPREAD_DC = 11;
 
 const AROUND = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
@@ -13,7 +14,7 @@ const neighbours = (key) => {
     return AROUND.map(([dx, dy]) => squareKey(column + dx, row + dy));
 };
 
-const ENDINGS = { water: "Water dries up", steam: "Steam fades", burning: "Fire burns out" };
+const ENDINGS = { quiet: "Deathly ground returns", shards: "Frost shards crumble", water: "Water dries up", steam: "Steam fades", burning: "Fire burns out" };
 
 // surfaces: [{ material, squares, ages: { key: rounds }, lasting: [keys] }]. A life of 0 never runs out, and neither does a lasting square.
 // → { ages: { surface id (else material): { key: rounds } }, changes: [{ material, to, keys, words }] }
@@ -28,13 +29,13 @@ export function tickSurfaces(surfaces, { lives = DEFAULT_LIVES, spreadDC = SPREA
     const changes = [];
     const gone = new Map();
     for (const { id, material, squares, ages: before = {}, lasting = [] } of surfaces) {
-        const life = fireLasts && material === "burning" ? 0 : lives[material] ?? 0;
+        const life = lifetime(material, lives, fireLasts);
         const stays = new Set(lasting);
         const grown = Object.fromEntries(squares.map((key) => [key, (before[key] ?? 0) + 1]));
         ages[id ?? material] = grown;
         const ended = life > 0 ? squares.filter((key) => !stays.has(key) && grown[key] >= life) : [];
         gone.set(id ?? material, new Set(ended));
-        if (ended.length) changes.push({ material, to: null, keys: ended, words: `${ENDINGS[material] ?? `${SURFACES[material]?.label ?? material} fades`} (${countOf(ended)}).` });
+        if (ended.length) changes.push({ material, to: expiredTo(material), keys: ended, words: `${ENDINGS[material] ?? `${SURFACES[material]?.label ?? material} fades`} (${countOf(ended)}).` });
     }
     // (What's left after ageing, then after the wind: the weather below acts on this.)
     let after = surfaces.map((surface) => ({ ...surface, squares: surface.squares.filter((key) => !gone.get(surface.id ?? surface.material).has(key)) }));
