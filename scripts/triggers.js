@@ -73,11 +73,42 @@ export async function onDamageMessage(message) {
 
 // An effect's area placed: the ground under it changes, what's set off goes up, and its card can leave a surface. Its damage isn't known here,
 // so nothing conducts from this alone. Grease is oil, so it pays to light it.
+// A spell area's squares on a floor: PF2e's own coverage where the system gives it (its burst, cone and line rules, and squares behind a wall
+// left out); else those whose centres the region covers.
+function areaSquares(region, level) {
+    const scene = region.parent;
+    const covered = region.getCoverage?.(level ? scene.levels?.get?.(level) ?? null : canvas?.level ?? null)?.covered;
+    if (Array.isArray(covered)) return covered.map((offset) => squareKey(offset.j, offset.i));
+    const size = scene.grid.size;
+    const elevation = floorOf(scene, level);
+    const bounds = region.bounds ?? region.object?.bounds;
+    const contact = [];
+    if (!bounds) return contact;
+    for (let x = Math.floor(bounds.x / size); x * size < bounds.right; x++) {
+        for (let y = Math.floor(bounds.y / size); y * size < bounds.bottom; y++) {
+            if (region.testPoint({ x: (x + 0.5) * size, y: (y + 0.5) * size, elevation })) contact.push(squareAt(scene, (x + 0.5) * size, (y + 0.5) * size));
+        }
+    }
+    return contact;
+}
+
+// The last spell areas placed on a scene, for the Elements window to use again: [{ id, name, level, keys, at }], newest first. A moved area's
+// squares follow it. (A footprint is only squares: using one paints, and never bursts an object again.)
+export const footprintsOf = (scene) => scene?.flags?.[MODULE_ID]?.footprints ?? [];
+async function keepFootprint(scene, entry) {
+    const others = footprintsOf(scene).filter((each) => each.id !== entry.id);
+    await scene.setFlag(MODULE_ID, "footprints", [entry, ...others].slice(0, 8));
+}
+export async function onAreaMoved(region, change) {
+    if (!game.users.activeGM?.isSelf || !region.flags?.pf2e?.areaShape || !("shapes" in (change ?? {}))) return;
+    const held = footprintsOf(region.parent).find((each) => each.id === region.id);
+    if (held) await keepFootprint(region.parent, { ...held, keys: areaSquares(region, held.level), at: Date.now() });
+}
+
 export async function onRegionCreated(region) {
     if (!game.users.activeGM?.isSelf || !region.flags?.pf2e?.areaShape) return;
     const origin = region.flags.pf2e.origin ?? {};
     const scene = region.parent;
-    const size = scene.grid.size;
     // (The floor the area was placed on: its own, if it names exactly one; else the caster's; else nobody can say, and nothing happens on its own.)
     const item = origin.uuid ? await fromUuid(origin.uuid).catch(() => null) : null;
     // (An inline area link carries only the item: its traits and slug come from the item then. A shape with neither does nothing.)
@@ -94,16 +125,8 @@ export async function onRegionCreated(region) {
             return;
         }
     }
-    const elevation = floorOf(scene, level);
-    const bounds = region.bounds ?? region.object?.bounds;
-    const contact = [];
-    if (bounds) {
-        for (let x = Math.floor(bounds.x / size); x * size < bounds.right; x++) {
-            for (let y = Math.floor(bounds.y / size); y * size < bounds.bottom; y++) {
-                if (region.testPoint({ x: (x + 0.5) * size, y: (y + 0.5) * size, elevation })) contact.push(squareAt(scene, (x + 0.5) * size, (y + 0.5) * size));
-            }
-        }
-    }
+    const contact = areaSquares(region, level);
+    if (contact.length) await keepFootprint(scene, { id: region.id, name: name ?? "Area", level, keys: contact, at: Date.now() });
     if (slug === "grease") {
         await paintSquares(scene, contact, "oil", { level });
         await onOilPainted(scene, contact, level);

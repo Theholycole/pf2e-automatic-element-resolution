@@ -5,7 +5,7 @@ import { MODULE_ID, creatureOf, creaturesOf, hazardFormula, isActiveGM, isCreatu
 import { postPlan } from "./cards.js";
 import { groundWeather, skySquares } from "./environment.js";
 import { sceneFieldOf, setSceneField } from "./fields.js";
-import { STARTING_GROUND, STORMS, madnessPlan, pickWarnings, scatterPlan, strikeFeet, strikePlan, swarmPlan, windPlan } from "../src/storms.js";
+import { STARTING_GROUND, STORMS, lookPlan, madnessPlan, pickWarnings, scatterPlan, strikeFeet, strikePlan, swarmPlan, windPlan } from "../src/storms.js";
 import { levelDC } from "../src/reactions.js";
 import { burstSquares, movedSquares, onTop, squareKey, squareOf } from "../src/surfaces.js";
 import { surfacePlans } from "../src/reactions.js";
@@ -16,8 +16,19 @@ export const stormOf = (scene) => scene?.flags?.[MODULE_ID]?.storm ?? null;
 export async function setStorm(scene, storm) {
     if (storm) await scene.update({ [`flags.${MODULE_ID}.storm`]: storm });
     else await scene.unsetFlag(MODULE_ID, "storm");
+    await syncStormLook(scene);
     if (STORMS[storm?.key]?.kind === "holy") await setSceneField(scene, { element: "holy" });
     else if (sceneFieldOf(scene)?.element === "holy") await setSceneField(scene, null);
+}
+// The look that goes with it (a Hurricane's rain storm), set and given back as src/storms.js lookPlan says.
+export async function syncStormLook(scene) {
+    const plan = lookPlan({ storm: stormOf(scene), mine: scene.flags?.[MODULE_ID]?.look ?? null, current: scene.weather ?? "", environmentShows: Boolean(scene.flags?.["pf2e-automatic-environment-resolution"]?.visuals?.shown), available: new Set(Object.keys(CONFIG.weatherEffects ?? {})) });
+    if (!plan) return;
+    const change = {};
+    if (plan.weather !== undefined) change.weather = plan.weather;
+    if (plan.mine) change[`flags.${MODULE_ID}.look`] = plan.mine;
+    if (plan.clear) change[`flags.${MODULE_ID}.-=look`] = null;
+    await scene.update(change);
 }
 export const stormFireLasts = (scene) => Boolean(STORMS[stormOf(scene)?.key]?.fireLasts);
 

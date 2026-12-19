@@ -20,7 +20,7 @@ export const STORMS = {
     solarflare: { label: "Solar flare", strike: "A solar flare", element: "fire", type: "fire", surface: null, feet: 15, degrees: { failure: { condition: "dazzled" }, criticalFailure: { condition: "dazzled" } } },
     // No marks: these act on what's under the sky each round, or each turn.
     gusts: { label: "Gusts", kind: "wind", feet: 5 },
-    hurricane: { label: "Hurricane", kind: "wind", feet: 30, save: true },
+    hurricane: { label: "Hurricane", kind: "wind", feet: 30, save: true, look: "rainStorm" },
     swarm: { label: "Biting swarm", kind: "swarm" },
     madness: { label: "Madness", kind: "madness" },
     holyday: { label: "Holy day", kind: "holy" },
@@ -28,6 +28,22 @@ export const STORMS = {
 };
 
 export const STRIKE_FEET = 5;
+
+// The scene's weather look for elemental weather (Foundry's own effects: the Scene's weather). One owner at a time: while the environment module
+// shows a look of its own, this leaves it alone. storm: { key, look: "auto" | "none" }. mine: { shown, before } from when this set it, or null.
+// → { weather } to set, { weather, clear } to give back the scene's own, { clear } to forget it, or null for nothing to do. The scene's own look
+// comes back only if it still shows what this set: a look the GM picked by hand since stays.
+export function lookPlan({ storm = null, mine = null, current = "", environmentShows = false, available = new Set() } = {}) {
+    if (environmentShows) return null;
+    const wanted = storm && storm.look !== "none" ? STORMS[storm.key]?.look ?? "" : "";
+    if (wanted && available.has(wanted)) {
+        if (mine?.shown === wanted && current === wanted) return null;
+        if (mine && current !== mine.shown) return { clear: true };
+        return { weather: wanted, mine: { shown: wanted, before: mine ? mine.before : current } };
+    }
+    if (!mine) return null;
+    return current === mine.shown ? { weather: mine.before, clear: true } : { clear: true };
+}
 
 // What the Elements window says about one. formula: a strike's damage.
 const KIND_WORDS = {

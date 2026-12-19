@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 
 import { bodyFrom, layerOf, nextTo, openSquares, squareKey, touches } from "../src/surfaces.js";
 import { OBJECTS, burstFormula, burstPlan, goesOff, objectInfo, objectsOf, setOff } from "../src/objects.js";
-import { STARTING_GROUND, STORMS, madnessPlan, pickWarnings, scatterPlan, stormInfo, strikePlan, swarmPlan, windPlan } from "../src/storms.js";
+import { circleSquares, dousePlan, ignitePlan, stackAt } from "../src/brush.js";
+import { STARTING_GROUND, STORMS, lookPlan, madnessPlan, pickWarnings, scatterPlan, stormInfo, strikePlan, swarmPlan, windPlan } from "../src/storms.js";
 import { fieldEffect, nextField } from "../src/fields.js";
 import { creaturePlans, elementsFrom, leavePlan, levelDC, mixOf, shareOf, surfacePlans } from "../src/reactions.js";
 import * as mixModule from "../src/reactions.js";
@@ -745,4 +746,41 @@ test("rain and wind on an ember cloud: one result where it ends up; an expiring 
     assert.deepEqual(final(tickSurfaces(embers({ "1,1": 2 }), { lives: { embers: 3 }, wind, rain: true }).changes), [], "expired: no steam");
     assert.deepEqual(final(tickSurfaces(embers(), { lives: { embers: 3 }, wind, rain: new Set(["1,1"]) }).changes), [["embers", ["2,1"]]], "blown out of the rain: still embers");
     assert.deepEqual(final(tickSurfaces(embers(), { lives: { embers: 3 }, wind, rain: new Set(["2,1"]) }).changes), [["embers", ["2,1"]], ["steam", ["2,1"]]], "blown into the rain: steam there");
+});
+
+test("a Hurricane's look (review 12-19, finding 11): rain storm on, the scene's own look back after, a hand-picked look kept, the environment module's left alone", () => {
+    const available = new Set(["rainStorm", "fog", "snow"]);
+    const on = lookPlan({ storm: { key: "hurricane" }, current: "fog", available });
+    assert.deepEqual(on, { weather: "rainStorm", mine: { shown: "rainStorm", before: "fog" } });
+    assert.equal(lookPlan({ storm: { key: "hurricane" }, mine: on.mine, current: "rainStorm", available }), null, "already showing");
+    assert.deepEqual(lookPlan({ storm: null, mine: on.mine, current: "rainStorm", available }), { weather: "fog", clear: true }, "stopped: fog back");
+    assert.deepEqual(lookPlan({ storm: null, mine: on.mine, current: "snow", available }), { clear: true }, "the GM picked snow by hand: it stays");
+    assert.deepEqual(lookPlan({ storm: { key: "hurricane" }, mine: on.mine, current: "snow", available }), { clear: true }, "changed by hand mid-storm: left alone");
+    assert.equal(lookPlan({ storm: { key: "hurricane", look: "none" }, current: "fog", available }), null, "no look chosen");
+    assert.equal(lookPlan({ storm: { key: "hurricane" }, current: "", environmentShows: true, available }), null, "the environment module's look wins");
+    assert.equal(lookPlan({ storm: { key: "gusts" }, current: "", available }), null, "gusts have no look");
+});
+
+test("the brush (findings 10–12): a 20-foot burst covers PF2e's squares; Ignite lights only exposed fuel; Douse only fire; the stack reads floor first", () => {
+    const burst = circleSquares(5, 5, 20);
+    assert.equal(burst.length, 44, "a 20-foot burst from an intersection: 44 squares, as PF2e 8.6.1's areaCoverage counts them");
+    assert.ok(burst.includes("1,4") && burst.includes("8,5") && !burst.includes("1,1") && !burst.includes("9,5"));
+    assert.equal(circleSquares(5, 5, 5).length, 4);
+    assert.equal(circleSquares(5, 5, 10).length, 12, "the corners are 15 feet away");
+    const surfaces = [
+        { material: "stone", squares: ["0,0", "1,0", "2,0", "3,0"] },
+        { material: "woodfurniture", squares: ["1,0", "2,0"] },
+        { material: "oil", squares: ["2,0"] },
+        { material: "grass", squares: ["4,0"] },
+        { material: "water", squares: ["5,0"] },
+        { material: "woodfloor", squares: ["5,0", "6,0"] },
+        { material: "burning", squares: ["7,0"] }
+    ];
+    const { lights, skipped, why } = ignitePlan(["0,0", "1,0", "2,0", "4,0", "5,0", "6,0", "7,0"], surfaces);
+    assert.deepEqual(lights.map((group) => [group.from, group.keys]).sort(), [["grass", ["4,0"]], ["oil", ["2,0"]], [null, ["1,0", "6,0"]]].sort());
+    assert.deepEqual(skipped.sort(), ["0,0", "5,0"]);
+    assert.equal(why["5,0"], "Water");
+    assert.equal(why["0,0"], "no fuel");
+    assert.deepEqual(dousePlan(["6,0", "7,0"], surfaces), { keys: ["7,0"], skipped: ["6,0"] });
+    assert.deepEqual(stackAt("2,0", surfaces), ["Stone or brick floor", "Wood furniture", "Oil"]);
 });

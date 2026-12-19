@@ -2,7 +2,7 @@
 
 import { MODULE_ID, isActiveGM, isLimnedItem, limnedOf, paintSquares, registerSettings, surfacesOf } from "./foundry.js";
 import { applyCard, bindCard, bindEscape, bindThaw, hushDamage, onCardRequest, onRollMessage, onThawRequest, postPlan, releaseFromIce } from "./cards.js";
-import { onApplyDamage, onCombatUpdate, onDamageMessage, onItemUsed, onRegionCreated } from "./triggers.js";
+import { onApplyDamage, onAreaMoved, onCombatUpdate, onDamageMessage, onItemUsed, onRegionCreated } from "./triggers.js";
 import { openPaint } from "./paint.js";
 import { installNeutralFields, syncSceneField } from "./fields.js";
 import { migrateSurfaces, onSurfaceDeleted, regionEvent } from "./terrain.js";
@@ -54,6 +54,7 @@ Hooks.on("updateScene", (scene, change) => ["width", "height", "grid", "padding"
 Hooks.on("canvasReady", () => forgetSky());
 Hooks.on("preCreateChatMessage", (message) => { try { hushDamage(message); } catch (error) { console.error(`${MODULE_ID} |`, error); } });
 Hooks.on("createRegion", safely(onRegionCreated));
+Hooks.on("updateRegion", safely(onAreaMoved));
 Hooks.on("deleteRegion", safely(onSurfaceDeleted));
 Hooks.on("updateCombat", safely(onCombatUpdate));
 Hooks.on("updateCombat", safely(onTurnChange));
