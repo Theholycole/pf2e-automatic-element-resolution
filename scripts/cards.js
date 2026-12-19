@@ -67,10 +67,11 @@ export function cardHTML(state) {
     const check = state.check ? `<p class="pf2e-elements-check">${state.check.basic ? "Basic " : ""}${STATISTICS[state.check.statistic] ?? state.check.statistic}${state.check.statistic === "reflex" ? " save" : ""}, DC ${state.check.dc}</p>` : "";
     const damage = (state.damage ?? []).length ? `<p class="pf2e-elements-damage">Damage: ${state.damage.map((part) => `<strong>${part.amount}</strong> ${escapeHTML(part.type)}${part.formula ? ` (${escapeHTML(part.formula)})` : ""}`).join(", ")}</p>` : "";
     const rows = state.targets.map((target) => {
-        const degree = !state.check ? "—" : target.degree ? `${DEGREES[target.degree]}${Number.isFinite(target.total) ? ` (${target.total})` : ""}` : `<button type="button" data-elements-action="roll" data-target="${target.id}"><i class="fa-solid fa-dice-d20"></i> Roll</button>`;
+        const degree = !state.check || (state.rejected && !target.degree) ? "—" : target.degree ? `${DEGREES[target.degree]}${Number.isFinite(target.total) ? ` (${target.total})` : ""}` : `<button type="button" data-elements-action="roll" data-target="${target.id}"><i class="fa-solid fa-dice-d20"></i> Roll</button>`;
         return `<tr class="${target.applied ? "applied" : ""}"><td>${escapeHTML(target.name)}</td><td>${degree}</td><td>${target.applied ? '<i class="fa-solid fa-check"></i>' : ""}</td></tr>`;
     }).join("");
-    const notes = [...degreeWords(state), ...(state.notes ?? [])].map((note) => `<p class="pf2e-elements-note">${escapeHTML(note)}</p>`).join("");
+    // (A retired card: only why.)
+    const notes = (state.rejected ? (state.notes ?? []).slice(-1) : [...degreeWords(state), ...(state.notes ?? [])]).map((note) => `<p class="pf2e-elements-note">${escapeHTML(note)}</p>`).join("");
     const status = statusLine(state);
     const hasWork = state.targets.length || state.squares?.length || state.changes?.length || state.add?.length || state.remove?.length || state.burst || state.push;
     const apply = state.done || !hasWork ? "" : '<button type="button" data-elements-action="apply" class="pf2e-elements-apply"><i class="fa-solid fa-check-double"></i> Apply (GM)</button>';
