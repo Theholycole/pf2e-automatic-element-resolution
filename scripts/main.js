@@ -12,6 +12,7 @@ import { onObjectHurt } from "./objects.js";
 import { stormTurn, syncStormLook } from "./storms.js";
 import { installHover } from "./hover.js";
 import { bindAim } from "./aim.js";
+import { bindTreatAs } from "./treat.js";
 
 const safely = (handler) => (...args) => Promise.resolve().then(() => handler(...args)).catch((error) => console.error(`${MODULE_ID} |`, error));
 
@@ -90,6 +91,7 @@ Hooks.on("renderChatMessageHTML", (message, html) => {
     bindThaw(message, html);
     bindEscape(message, html);
     bindAim(message, html);
+    bindTreatAs(message, html);
 });
 // Limned means it can't be concealed: Concealed goes as it arrives, or as Limned does. Hidden can come from cover, which light doesn't change, so
 // it stays: the GMs are told to check that it isn't hiding by the dark.

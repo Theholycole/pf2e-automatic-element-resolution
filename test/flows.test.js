@@ -804,3 +804,94 @@ test("Lightning doesn't pass a wall (wall fix): adjacent water across a closed w
     const sealed = (a, b) => wall(a, b) || [a, b].sort().join("|") === "0,1|1,0" || [a, b].sort().join("|") === "0,0|1,1" || [a, b].sort().join("|") === "0,1|1,1";
     assert.deepEqual(hit(sealed, 30), [], "walled off");
 });
+
+// The expansion's Foundry side (Cole 12-19): Treat as, interactive objects, causes and the GMs' distances, and the checks at Apply.
+const treatMessage = (target, actor = null) => ({ id: `t${++ids}`, isDamageRoll: true, actor, item: null, flags: { pf2e: { context: { target: { token: target.uuid }, traits: [] } } }, rolls: [{ instances: [{ type: "bludgeoning", total: 6 }] }] });
+
+test("Treat as Force pushes the rubble under the target one square away from the roller, and a creature landing there since stops it at Apply", { skip }, async () => {
+    const { scene, cards } = world();
+    await M.paintSquares(scene, ["2,1"], "rubble", { level: "base" });
+    const roller = addToken(scene, "Roller", "base", { x: 1, y: 1 });
+    const target = addToken(scene, "Target", "base", { x: 2, y: 1 });
+    await M.treatAs(treatMessage(target, roller.actor), "force");
+    const card = cards().find((message) => message.flags[MOD].card.move);
+    assert.ok(card, "a card that moves it");
+    assert.deepEqual(card.flags[MOD].card.move, { from: "2,1", to: "3,1", material: "rubble" });
+    assert.deepEqual(card.flags[MOD].card.causes, ["GM: treated as force"]);
+    addToken(scene, "Late", "base", { x: 3, y: 1 });
+    await M.applyCard(card);
+    assert.deepEqual(squaresOf(scene, "base", "rubble"), ["2,1"], "nothing moved onto the creature");
+    assert.ok(game.messages.contents.some((message) => /nothing moved: a creature stands/.test(message.content ?? "")));
+});
+
+test("Treat as Time ages only what's still the age it was; a round's card isn't checked that way", { skip }, async () => {
+    const { scene, cards } = world();
+    await M.paintSquares(scene, ["1,1", "2,1"], "burning", { level: "base", ages: { "1,1": 1, "2,1": 1 } });
+    const target = addToken(scene, "Target", "base", { x: 1, y: 1 });
+    await M.treatAs(treatMessage(target), "time");
+    const card = cards().find((message) => message.flags[MOD].card.key === "age");
+    assert.ok(card);
+    // (Meanwhile the fire at 1,1 is doused.)
+    await M.paintSquares(scene, ["1,1"], null, { from: "burning", level: "base" });
+    await M.applyCard(card);
+    assert.deepEqual(squaresOf(scene, "base", "burning"), ["2,1"]);
+    assert.ok(game.messages.contents.some((message) => /changed since the card/.test(message.content ?? "")));
+});
+
+test("interactive objects: the gate clears a thicket and stays; a bell with its partner hidden makes a GMs' card; a lone anchor says so", { skip }, async () => {
+    const { scene, cards } = world();
+    const { OBJECTS } = await import("../src/objects.js");
+    await M.paintSquares(scene, ["2,1"], "thicket", { level: "base" });
+    const gate = addToken(scene, "Gate", "base", { x: 1, y: 1, object: "body-gate" });
+    await M.burstObject(gate, OBJECTS["body-gate"]);
+    const gateCard = cards().find((message) => message.flags[MOD].card.key === "clear-gate");
+    assert.ok(gateCard && !gateCard.whisper);
+    await M.applyCard(gateCard);
+    assert.deepEqual(squaresOf(scene, "base", "plants"), ["2,1"]);
+    assert.ok(scene.tokens.get("Gate"), "the gate is still there");
+    const bell = addToken(scene, "Bell", "base", { x: 5, y: 5, object: "music-bell" });
+    addToken(scene, "Bell2", "base", { x: 8, y: 5, object: "music-bell", hidden: true });
+    addToken(scene, "Bell3", "roof", { x: 6, y: 5, object: "music-bell" });
+    await M.burstObject(bell, OBJECTS["music-bell"]);
+    const bellCard = cards().find((message) => message.flags[MOD].card.key === "resonate");
+    assert.deepEqual(bellCard.whisper, ["gm"], "the hidden partner's square stays with the GMs");
+    assert.match(bellCard.flags[MOD].card.notes.join(" "), /8,5/, "the nearest on this floor, not the one upstairs");
+    const anchor = addToken(scene, "Anchor", "base", { x: 1, y: 7, object: "space-anchor" });
+    await M.burstObject(anchor, OBJECTS["space-anchor"]);
+    assert.ok(game.messages.contents.some((message) => /no other one on this floor/.test(message.content ?? "")));
+});
+
+test("lightning's distances go to the GMs on a note of their own, never on the card; the card names its causes", { skip }, async () => {
+    const { scene, cards, messages } = world();
+    await M.paintSquares(scene, ["1,1", "2,1", "3,1"], "water", { level: "base" });
+    const target = addToken(scene, "Target", "base", { x: 1, y: 1 });
+    addToken(scene, "Ally", "base", { x: 3, y: 1 });
+    await M.onDamageMessage({ id: `e${++ids}`, isDamageRoll: true, actor: null, item: { system: { traits: { value: ["electricity"] } } }, flags: { pf2e: { context: { target: { token: target.uuid }, traits: [] } } }, rolls: [{ instances: [{ type: "electricity", total: 20 }] }] });
+    const card = cards().find((message) => message.flags[MOD].card.conducted);
+    assert.equal(card.flags[MOD].card.distances, undefined);
+    assert.deepEqual(card.flags[MOD].card.causes, ["electricity damage", "electricity trait"], "the item's own trait counts too");
+    const note = messages.find((message) => /GMs only/.test(message.content ?? ""));
+    assert.deepEqual(note.whisper, ["gm"]);
+    assert.match(note.content, /Ally 10 ft/);
+});
+
+test("aiming a space ability at an anchor works it; aiming fire at an oil barrel never bursts it (review: aim routes switches only)", { skip }, async () => {
+    const { scene, cards } = world();
+    await M.paintSquares(scene, ["2,1"], "steam", { level: "base" });
+    addToken(scene, "A1", "base", { x: 1, y: 1, object: "space-anchor" });
+    addToken(scene, "A2", "base", { x: 7, y: 1, object: "space-anchor" });
+    const barrel = addToken(scene, "Barrel", "base", { x: 4, y: 4, object: "fire-barrel" });
+    const items = { "Item.step": { system: { traits: { value: ["space"] }, damage: {} } }, "Item.flame": { system: { traits: { value: ["fire"] }, damage: {} } } };
+    const lookup = globalThis.fromUuidSync;
+    globalThis.fromUuidSync = (uuid) => items[uuid] ?? lookup(uuid);
+    const aim = (uuid) => ({ id: `aim${++ids}`, flags: { pf2e: { origin: { uuid } } }, rolls: [], actor: null, item: null });
+    try {
+        assert.ok(await M.reactAtSquare(aim("Item.step"), scene, "1,1"));
+        assert.ok(cards().some((message) => message.flags[MOD].card.key === "transfer"));
+        await M.reactAtSquare(aim("Item.flame"), scene, "4,4");
+        assert.ok(scene.tokens.get("Barrel") && !cards().some((message) => message.flags[MOD].card.burst), "no burst from an aim");
+    } finally {
+        globalThis.fromUuidSync = lookup;
+    }
+    void barrel;
+});

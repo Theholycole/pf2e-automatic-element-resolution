@@ -2,13 +2,13 @@
 // owner or the GM; the result comes back through PF2e's roll message, matched by its identifier), and the GM's Apply does the rest.
 // State in the message's flags.
 
-import { ICEBOUND_SLUG, MODULE_ID, STATE_EFFECTS, coreForcedMove, creatureOf, escapeHTML, isActiveGM, levelOf, paintSquares, surfacesOf } from "./foundry.js";
+import { ICEBOUND_SLUG, MODULE_ID, STATE_EFFECTS, coreForcedMove, creatureOf, escapeHTML, isActiveGM, levelOf, onMapOf, paintSquares, surfacesOf, wallTest } from "./foundry.js";
 import { bestStatistic, onOilPainted } from "./terrain.js";
 import { PREVIEW_NOTE, claimBurst, finishBurst } from "./objects.js";
 import { noteSlide } from "./carry.js";
 import { BASIC_SAVE } from "../src/reactions.js";
 import { hazardAmount } from "../src/terrain.js";
-import { SURFACES, nextTo, onTop } from "../src/surfaces.js";
+import { SURFACES, layerOf, nextTo, onTop, squareOf } from "../src/surfaces.js";
 
 const CARD = "card";
 export const CONDUCTED = "elements:conducted";
@@ -26,7 +26,7 @@ const isHidden = (token) => Boolean((token?.document ?? token)?.hidden);
 
 // Post a plan's card. source: the damage roll's message id it came from, and the key that stops a second card for the same thing. Hidden
 // creatures go on a card of their own, whispered to the GMs, with the same damage; if every creature it hits is hidden, the whole card is the GMs'.
-export async function postPlan(plan, scene, { from = null, once = null, fromMove = null, level = levelOf(scene) } = {}) {
+export async function postPlan(plan, scene, { from = null, once = null, fromMove = null, level = levelOf(scene), secret = false } = {}) {
     const damage = [];
     for (const part of plan.damage ?? []) {
         if (part.formula) damage.push({ type: part.type, amount: (await new Roll(part.formula).evaluate()).total, formula: part.formula });
@@ -39,9 +39,16 @@ export async function postPlan(plan, scene, { from = null, once = null, fromMove
     const group = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
     const stateFor = (list, extra = {}) => {
         const ids = new Set(list.map((token) => token.id));
-        return { level, key: plan.key, title: plan.title, sceneId: scene.id, from, once, fromMove, element: plan.element, damage, check: plan.check, penalties: only(ids, plan.penalties), degrees: plan.degrees ?? {}, conducted: Boolean(plan.conducted), targets: list.map(row), squares: plan.squares ?? [], material: plan.material ?? null, to: plan.to, add: plan.add ?? [], remove: plan.remove ?? [], notes: plan.notes ?? [], hazard: plan.hazard ?? null, putOut: Boolean(plan.putOut), changes: plan.changes ?? [], leave: plan.leave ?? [], leaveMaterial: plan.leaveMaterial ?? "water", doubled: (plan.doubled ?? []).filter((id) => ids.has(id)), burst: plan.burst ?? null, burstToken: plan.burst?.tokenId ?? null, burstAt: plan.burstAt ?? null, group, push: plan.push ?? null, groundDone: false, done: false, ...extra };
+        return { level, key: plan.key, title: plan.title, sceneId: scene.id, from, once, fromMove, element: plan.element, damage, check: plan.check, penalties: only(ids, plan.penalties), degrees: plan.degrees ?? {}, conducted: Boolean(plan.conducted), targets: list.map(row), squares: plan.squares ?? [], material: plan.material ?? null, to: plan.to, add: plan.add ?? [], remove: plan.remove ?? [], notes: plan.notes ?? [], hazard: plan.hazard ?? null, putOut: Boolean(plan.putOut), changes: plan.changes ?? [], leave: plan.leave ?? [], leaveMaterial: plan.leaveMaterial ?? "water", doubled: (plan.doubled ?? []).filter((id) => ids.has(id)), burst: plan.burst ?? null, burstToken: plan.burst?.tokenId ?? null, burstAt: plan.burstAt ?? null, group, push: plan.push ?? null, causes: plan.causes ?? [], move: plan.move ?? null, groundDone: false, done: false, ...extra };
     };
     const post = (state, whisper = null) => ChatMessage.create({ content: cardHTML(state), speaker: { alias: "Elements" }, ...(whisper ? { whisper } : {}), flags: { [MODULE_ID]: { [CARD]: state } } });
+    // (How far along the path each one is: for the GMs only, on a note of its own, so no card everyone can read carries it.)
+    if (plan.distances && Object.keys(plan.distances).length) {
+        const far = Object.entries(plan.distances).map(([id, feet]) => `${escapeHTML(scene.tokens.get(id)?.name ?? id)} ${Number.isFinite(feet) ? `${Math.round(feet * 10) / 10} ft` : "?"}`).join(", ");
+        await ChatMessage.create({ speaker: { alias: "Elements" }, whisper: gmIds(), content: `<div class="pf2e-elements-card"><p><strong>${escapeHTML(plan.title)}</strong> (GMs only): reach ${plan.reach ?? "?"} ft along the path. ${far}.</p></div>` });
+    }
+    // (secret: the whole card is the GMs', as when it would name where a hidden object is.)
+    if (secret) return post(stateFor(tokens, { secret: true }), gmIds());
     const hidden = tokens.filter(isHidden);
     if (!hidden.length) return post(stateFor(tokens));
     const seen = tokens.filter((token) => !isHidden(token));
@@ -52,6 +59,9 @@ export async function postPlan(plan, scene, { from = null, once = null, fromMove
     return shown;
 }
 
+// What set it off (a damage type, a trait, or the GM's Treat as), and what moves where.
+const causeLine = (state) => (state.causes?.length ? `<p class="pf2e-elements-cause">From: ${state.causes.map(escapeHTML).join(", ")}</p>` : "");
+const moveLine = (state) => (state.move ? `<p class="pf2e-elements-ground">${escapeHTML(SURFACES[state.move.material]?.label ?? state.move.material)} moves from ${escapeHTML(state.move.from)} to ${escapeHTML(state.move.to)}.</p>` : "");
 const groundLine = (state) => {
     if (state.to === undefined || !state.squares?.length) return "";
     const from = SURFACES[state.material]?.label ?? "The ground";
@@ -62,6 +72,40 @@ const degreeWords = (state) => Object.entries(state.degrees ?? {}).flatMap(([deg
     const words = [row.condition && (CONDITION_WORDS[row.condition] ?? row.condition), row.persistent && `${row.persistent} persistent ${state.element}`, row.stack && `${row.stack.key} ${row.stack.by}`, row.returnTo && "back where it started", row.push && `pushed ${row.push.feet} feet`].filter(Boolean).join(", ");
     return words ? [`${DEGREES[degree]}: ${words}.`] : [];
 });
+
+const CHECKED_AT_APPLY = new Set(["age", "clear-gate"]);
+// A card's changes, checked against the floor as it is at Apply: { changes, skipped: why some were left, or "" }.
+export function freshChanges(scene, state) {
+    const level = state.level ?? undefined;
+    const surfaces = surfacesOf(scene, level);
+    const holds = (material, key) => surfaces.some((surface) => surface.material === material && surface.squares.includes(key));
+    if (state.move) {
+        const { from, to, material } = state.move;
+        const occupied = creaturesOfFloor(scene, level).some((creature) => creature.squares.includes(to));
+        const covered = surfaces.some((surface) => surface.squares.includes(to) && layerOf(surface.material) !== "floor");
+        // (A push goes one square, and a wall between stops it; an anchor's transfer jumps, so only the landing counts.)
+        const [fc, fr] = squareOf(from), [tc, tr] = squareOf(to);
+        const adjacent = Math.abs(fc - tc) <= 1 && Math.abs(fr - tr) <= 1;
+        const why = !holds(material, from) ? "it isn't there any more" : !onMapOf(scene)(to) ? "the square it would go to is off the map" : occupied ? "a creature stands where it would go" : covered ? "something is already where it would go" : adjacent && wallTest(scene, level ?? null)?.(from, to) ? "a wall is in the way" : "";
+        return why ? { changes: [], skipped: `nothing moved: ${why}.` } : { changes: state.changes ?? [], skipped: "" };
+    }
+    // (Only the plans that change one patch on the spot. A round's card is a chain, each step on what the one before it left: its later steps
+    // would look stale against the floor as it was before the first.)
+    if (!CHECKED_AT_APPLY.has(state.key)) return { changes: state.changes ?? [], skipped: "" };
+    const surfaceAt = (material, key) => surfaces.find((surface) => surface.material === material && surface.squares.includes(key));
+    let left = 0;
+    const changes = (state.changes ?? []).map((change) => {
+        if (!change.material) return change;
+        // (Time: only a square still the age it was, and not made lasting since.)
+        const keys = change.keys.filter((key) => holds(change.material, key) && (!change.beforeAges || (((surfaceAt(change.material, key)?.ages?.[key] ?? 0) === (change.beforeAges[key] ?? 0)) && !surfaceAt(change.material, key)?.lasting?.includes(key))));
+        left += change.keys.length - keys.length;
+        // (Ages only for the squares that are still changed: paintSquares keeps what it's given.)
+        const ages = change.ages ? Object.fromEntries(Object.entries(change.ages).filter(([key]) => keys.includes(key))) : change.ages;
+        return { ...change, keys, ages };
+    }).filter((change) => change.keys.length);
+    return { changes, skipped: left ? `${left} ${left === 1 ? "square had" : "squares had"} changed since the card and ${left === 1 ? "was" : "were"} left as ${left === 1 ? "it is" : "they are"}.` : "" };
+}
+const creaturesOfFloor = (scene, level) => [...scene.tokens].filter((token) => token.actor?.isOfType?.("creature") && (!level || levelOf(scene, token) === level)).map(creatureOf);
 
 export function cardHTML(state) {
     // (A card that won't do anything: what it was, and why.)
@@ -84,7 +128,7 @@ export function cardHTML(state) {
     const leave = state.leave?.length ? '<button type="button" data-elements-action="leave" class="pf2e-elements-leave"><i class="fa-solid fa-droplet"></i> ' + (state.leaveMaterial === "plants" ? "Sow" : state.leaveMaterial === "water" ? "Leave a puddle" : `Leave ${(SURFACES[state.leaveMaterial]?.label ?? state.leaveMaterial).toLowerCase()}`) + ' (GM)</button>' : "";
     return `<div class="pf2e-elements-card">
         <header><strong>${escapeHTML(state.title)}</strong></header>
-        ${check}${damage}${groundLine(state)}
+        ${causeLine(state)}${check}${damage}${groundLine(state)}${moveLine(state)}
         ${rows ? `<table class="pf2e-elements-targets"><tbody>${rows}</tbody></table>` : ""}
         ${status}${apply}${leave}${notes}
     </div>`;
@@ -104,9 +148,36 @@ function statusLine(state) {
     return text ? `<p class="pf2e-elements-status">${escapeHTML(text)}</p>` : "";
 }
 
+// Hovering over a card that moves or changes ground shows the GM where: what goes, orange; where it lands or what it becomes, green.
+let cardPreview = null;
+function showCardSquares(state) {
+    if (!globalThis.canvas?.ready || canvas.scene?.id !== state.sceneId) return;
+    const size = canvas.scene.grid.size;
+    cardPreview ??= canvas.controls.addChild(new PIXI.Graphics());
+    cardPreview.clear();
+    const draw = (key, color) => {
+        const [column, row] = squareOf(key);
+        cardPreview.lineStyle(3, color, 0.9).beginFill(color, 0.3).drawRect(column * size, row * size, size, size).endFill();
+    };
+    if (state.move) {
+        draw(state.move.from, 0xe0602a);
+        draw(state.move.to, 0x3fae5a);
+        return;
+    }
+    for (const change of state.changes ?? []) for (const key of change.keys ?? []) draw(key, change.material ? 0xe0602a : 0x3fae5a);
+}
+const hideCardSquares = () => {
+    cardPreview?.destroy();
+    cardPreview = null;
+};
+
 export function bindCard(message, html) {
     const state = cardOf(message);
     if (!state) return;
+    if (game.user.isGM && (state.move || state.changes?.length) && !state.done) {
+        html.addEventListener("mouseenter", () => showCardSquares(state));
+        html.addEventListener("mouseleave", hideCardSquares);
+    }
     if (!game.user.isGM) {
         html.querySelectorAll('[data-elements-action="apply"], [data-elements-action="leave"]').forEach((button) => button.remove());
         for (const button of html.querySelectorAll('[data-elements-action="roll"]')) {
@@ -440,7 +511,12 @@ async function applyNow(message) {
     // (A card from before groundDone was kept: if anyone on it was applied, its ground was too.)
     const ground = scene && !state.groundDone && !(state.groundDone === undefined && state.targets.some((target) => target.applied));
     if (ground && state.to !== undefined && state.squares?.length) await paintSquares(scene, state.squares, state.to, { level, from: state.material });
-    if (ground) for (const change of state.changes ?? []) await paintSquares(scene, change.keys, change.to, { level, from: change.material, ages: change.ages ?? null });
+    if (ground) {
+        // (The ground may have changed since the card: only what's still as it found it changes, and a move goes only to a square that's still free.)
+        const { changes, skipped } = freshChanges(scene, state);
+        for (const change of changes) await paintSquares(scene, change.keys, change.to, { level, from: change.material, ages: change.ages ?? null });
+        if (skipped) await ChatMessage.create({ speaker: { alias: "Elements" }, whisper: gmIds(), content: `<div class="pf2e-elements-card"><p>${escapeHTML(state.title)}: ${escapeHTML(skipped)}</p></div>` });
+    }
     for (const { actor, token } of stuck) {
         await setState(actor, "icebound", true);
         await postEscape(token, state.check?.dc);

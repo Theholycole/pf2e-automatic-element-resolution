@@ -178,6 +178,14 @@ export async function paintSquares(scene, keys, material, { lasting = false, lev
     await writeSquares(scene, material, [...(here?.squares ?? []), ...keys], { ages, lasting: lasting ? [...stays, ...keys] : stays }, level);
 }
 
+// Whether a square is on the scene's map (not its padding).
+export const onMapOf = (scene) => (key) => {
+    const [column, row] = squareOf(key);
+    const size = scene.grid.size, rect = scene.dimensions?.sceneRect;
+    const x = (column + 0.5) * size, y = (row + 0.5) * size;
+    return !rect || (x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height);
+};
+
 // Where a wall stands between two neighbouring squares on a floor, for lightning through water and metal: (a, b) => true if blocked, or null
 // when there's nothing to test. Walls can only be read on the scene in view; Foundry tests the floor in view unless told, so the floor is passed.
 // A diagonal step is blocked if its own line is, or if both ways round the corner are (an L of wall).

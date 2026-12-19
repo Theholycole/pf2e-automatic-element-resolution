@@ -8,11 +8,11 @@
 import { CONDUCTED, cardOf, dropTarget, gmIds, postPlan } from "./cards.js";
 import { MODULE_ID, creatureOf, creaturesOf, damageOf, dcFrom, escapeHTML, floorOf, hasLevels, hazardFormula, isActiveGM, levelOf, ruleSettings, sceneDC, squareAt, surfacesOf, tickSettings, writeAges } from "./foundry.js";
 import { groundWeather, isSoakingRain, skySquares, syncRain } from "./environment.js";
-import { burstObject, objectOfActor, objectsIn } from "./objects.js";
+import { burstObject, interactObject, objectOfActor, objectsIn } from "./objects.js";
 import { advanceFields } from "./fields.js";
 import { stormRound, stormFireLasts } from "./storms.js";
 import { onOilPainted } from "./terrain.js";
-import { paintSquares, wallTest } from "./foundry.js";
+import { onMapOf, paintSquares, wallTest } from "./foundry.js";
 import { burstSquares, onTop, squareKey } from "../src/surfaces.js";
 import { goesOff, setOff } from "../src/objects.js";
 import { creaturePlans, elementsFrom, leavePlan, surfacePlans } from "../src/reactions.js";
@@ -40,6 +40,13 @@ async function postOnce(plans, scene, key, level = levelOf(scene)) {
 }
 
 // Where an element's source stands, on the grid, for what it pushes away.
+// What the rules need to know about the floor besides its surfaces: the world's settings, where walls stand, where the map ends, how long
+// surfaces last (for Time) and whether the storm keeps fires burning.
+export const rulesWorld = (scene, level) => ({ settings: ruleSettings(), blocked: wallTest(scene, level), onMap: onMapOf(scene), lives: tickSettings().lives, fireLasts: stormFireLasts(scene) });
+
+// A roll's traits: the message's context and its item's own (a Stand ability's time or space, say), together. Never a carried item's.
+const traitsOf = (message) => [...new Set([...(message.flags?.pf2e?.context?.traits ?? []), ...(message.item?.system?.traits?.value ?? [])])];
+
 const sourceOf = (actor) => {
     const token = actor?.getActiveTokens?.(false, true)?.[0];
     if (!token) return null;
@@ -54,10 +61,30 @@ async function react({ scene, token, elements, actor, item, key, creatureOnly = 
     const creature = creatureOf(token);
     const dc = dcFrom(actor, item) ?? sceneDC(scene);
     const level = levelOf(scene, token);
-    if (!creatureOnly) await postOnce(surfacePlans({ source: sourceOf(actor), elements, contact: (creature.elevation ?? 0) > 0 ? [] : creature.squares, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), direct, dc, hazardFormula: hazardFormula(scene), settings: ruleSettings(), blocked: wallTest(scene, level) }), scene, key, level);
+    if (!creatureOnly) await postOnce(surfacePlans({ source: sourceOf(actor), elements, contact: (creature.elevation ?? 0) > 0 ? [] : creature.squares, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), direct, dc, hazardFormula: hazardFormula(scene), ...rulesWorld(scene, level) }), scene, key, level);
     await postOnce(creaturePlans({ elements, creature, dc }), scene, `${key}:${token.id}`, level);
     // (It may already be on a card from an earlier target of the same roll.)
     for (const message of recentCards()) if (cardOf(message).from === key && cardOf(message).conducted) await dropTarget(message, token.id);
+}
+
+// The GM's Treat as on a roll's message: its target (or, with none, the roller's own token) as if hit by this element, whatever the roll's own
+// traits say. Nothing reads a creature's or a carried item's traits for this: only the GM's choice. An object of that element is worked instead.
+export const TREAT_AS = ["force", "mind", "spirit", "time", "body", "music", "space"];
+export async function treatAs(message, element) {
+    if (!TREAT_AS.includes(element) || !game.users.activeGM?.isSelf) return false;
+    const targetUuid = message.flags?.pf2e?.context?.target?.token;
+    const token = (targetUuid ? await fromUuid(targetUuid).catch(() => null) : null) ?? message.token ?? message.actor?.getActiveTokens?.(false, true)?.[0]?.document ?? null;
+    const document = token?.document ?? token;
+    if (!document?.parent) return false;
+    const amount = message.isDamageRoll ? message.rolls.flatMap(damageOf).filter((part) => !part.persistent).reduce((sum, part) => sum + (Number(part.total) || 0), 0) : 0;
+    const elements = [{ element, amount, causes: [`GM: treated as ${element}`] }];
+    const object = objectOfActor(document.actor);
+    if (object) {
+        if (setOff(object, elements)) await (object.interactive ? interactObject(document, object, elements) : burstObject(document, object, { confirm: true }));
+        return true;
+    }
+    await react({ scene: document.parent, token: document, elements, actor: message.actor, item: message.item, key: `${message.id}:treat:${element}` });
+    return true;
 }
 
 // A damage roll's message, on the active GM's client. Only a named target tells us anything yet.
@@ -67,7 +94,7 @@ export async function onDamageMessage(message) {
     if (!targetUuid) return;
     const token = await fromUuid(targetUuid).catch(() => null);
     if (!token?.parent) return;
-    const elements = elementsFrom({ damage: message.rolls.flatMap(damageOf), traits: message.flags.pf2e.context.traits });
+    const elements = elementsFrom({ damage: message.rolls.flatMap(damageOf), traits: traitsOf(message) });
     if (elements.length) await react({ scene: token.parent, token, elements, actor: message.actor, item: message.item, key: message.id });
 }
 
@@ -139,7 +166,7 @@ export async function onRegionCreated(region) {
     // (The floor the area was placed on: its own, if it names exactly one; else the caster's; else nobody can say, and nothing happens on its own.)
     const item = origin.uuid ? await fromUuid(origin.uuid).catch(() => null) : null;
     // (An inline area link carries only the item: its traits and slug come from the item then. A shape with neither does nothing.)
-    const traits = origin.traits?.length ? origin.traits : [...(item?.system?.traits?.value ?? [])];
+    const traits = [...new Set([...(origin.traits ?? []), ...(item?.system?.traits?.value ?? [])])];
     const slug = origin.slug ?? item?.slug ?? null;
     const name = origin.name ?? item?.name;
     let level = null;
@@ -161,7 +188,7 @@ export async function onRegionCreated(region) {
     const all = elementsFrom({ traits });
     if (!all.length) return;
     const dc = dcFrom(item?.actor, item) ?? sceneDC(scene);
-    await postOnce(surfacePlans({ source: sourceOf(item?.actor), elements: all, contact, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), dc, hazardFormula: hazardFormula(scene), settings: ruleSettings(), blocked: wallTest(scene, level) }), scene, region.id, level);
+    await postOnce(surfacePlans({ source: sourceOf(item?.actor), elements: all, contact, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), dc, hazardFormula: hazardFormula(scene), ...rulesWorld(scene, level) }), scene, region.id, level);
     // (Only on the area's floor, and only on the GM's Apply: the player may still move the area.)
     for (const { token, object } of objectsIn(scene, contact, level)) if (setOff(object, all)) await burstObject(token, object, { confirm: true });
     if (game.settings.get(MODULE_ID, "offerSurfaces")) {
@@ -175,7 +202,7 @@ export async function onRegionCreated(region) {
 // The elements a message's roll or ability carries, for aiming it at the ground. A damage roll's, or an ability's with no damage of its own to roll.
 export function messageElements(message) {
     if (message.flags?.[MODULE_ID]) return [];
-    if (message.isDamageRoll) return elementsFrom({ damage: message.rolls.flatMap(damageOf), traits: message.flags?.pf2e?.context?.traits ?? [] });
+    if (message.isDamageRoll) return elementsFrom({ damage: message.rolls.flatMap(damageOf), traits: traitsOf(message) });
     if (message.rolls.length) return [];
     const item = message.flags?.pf2e?.origin?.uuid ? fromUuidSync(message.flags.pf2e.origin.uuid) : null;
     if (!item || Object.keys(item.system?.damage ?? {}).length) return [];
@@ -191,9 +218,13 @@ export const canvasSquare = (clientX, clientY) => {
 export async function reactAtSquare(message, scene, key) {
     // (The GM aims at what they see: the floor in view.)
     const level = levelOf(scene);
-    const plans = surfacePlans({ source: sourceOf(message.actor), elements: messageElements(message), contact: [key], surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), dc: dcFrom(message.actor, message.item) ?? sceneDC(scene), hazardFormula: hazardFormula(scene), settings: ruleSettings(), blocked: wallTest(scene, level) });
+    const plans = surfacePlans({ source: sourceOf(message.actor), elements: messageElements(message), contact: [key], surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), dc: dcFrom(message.actor, message.item) ?? sceneDC(scene), hazardFormula: hazardFormula(scene), ...rulesWorld(scene, level) });
     await postOnce(plans, scene, `${message.id}:aim:${key}`, level);
-    return plans.length > 0;
+    // (A switch there of the same element is worked: aiming Sound Marks at a bell, say. An explosive object never goes off from an aim.)
+    const elements = messageElements(message);
+    const switches = objectsIn(scene, [key], level).filter(({ object }) => object.interactive && setOff(object, elements));
+    for (const { token, object } of switches) await interactObject(token, object, elements);
+    return plans.length > 0 || switches.length > 0;
 }
 
 // An item's use: Sow where it stands, or Harvest what's near. Items carry what they do in their flags (scripts/items.js).
@@ -226,7 +257,7 @@ export async function onItemUsed(message) {
     const creature = creatureOf(token);
     const contact = burstSquares(creature.squares, use.feet ?? 10);
     if (use.harvest) {
-        await postOnce(surfacePlans({ elements: [{ element: "wood", amount: 0 }], contact, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), direct: [token.id], dc: dcFrom(item.actor, item) ?? sceneDC(scene), hazardFormula: hazardFormula(scene), settings: ruleSettings(), blocked: wallTest(scene, level) }).filter((plan) => plan.key === "harvest"), scene, message.id, level);
+        await postOnce(surfacePlans({ elements: [{ element: "wood", amount: 0 }], contact, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), direct: [token.id], dc: dcFrom(item.actor, item) ?? sceneDC(scene), hazardFormula: hazardFormula(scene), ...rulesWorld(scene, level) }).filter((plan) => plan.key === "harvest"), scene, message.id, level);
         return;
     }
     const plan = leavePlan(item.name, use.element, contact, surfacesOf(scene, level));
@@ -271,12 +302,7 @@ export async function onCombatUpdate(combat, change, options) {
         const d20 = () => Math.ceil(CONFIG.Dice.randomUniform() * 20);
         const settings = tickSettings();
         if (weather.hot) settings.lives.water = Math.ceil(settings.lives.water / 2);
-        const onMap = (key) => {
-            const [column, row] = key.split(",").map(Number);
-            const size = scene.grid.size, rect = scene.dimensions?.sceneRect;
-            const x = (column + 0.5) * size, y = (row + 0.5) * size;
-            return !rect || (x >= rect.x && x < rect.x + rect.width && y >= rect.y && y < rect.y + rect.height);
-        };
+        const onMap = onMapOf(scene);
         const { ages, changes } = tickSurfaces(surfaces, { ...settings, d20, rain: weather.rain, wind: weather.wind, freezing: weather.freezing, fireLasts: stormFireLasts(scene), onMap });
         await writeAges(scene, ages);
         const plan = roundPlan(puddles ? [...changes, puddles] : changes, change.round - 1);
@@ -301,12 +327,12 @@ export function onApplyDamage(actor, params) {
     if (applied.length && applied.every((part) => part.persistent)) return;
     const item = params.item ?? null;
     const message = rollMessageOf(item);
-    const elements = elementsFrom({ damage: damageOf(message?.rolls?.[0] ?? params.damage), traits: message?.flags?.pf2e?.context?.traits ?? item?.system?.traits?.value ?? [] });
+    const elements = elementsFrom({ damage: damageOf(message?.rolls?.[0] ?? params.damage), traits: [...new Set([...(message?.flags?.pf2e?.context?.traits ?? []), ...(item?.system?.traits?.value ?? [])])] });
     // (An object: being destroyed, or the right element, sets it off.)
     const object = objectOfActor(actor);
     if (object) {
         return () => {
-            if (goesOff(object, elements, actor.hitPoints?.value ?? 1)) burstObject(token, object).catch((error) => console.error(`${MODULE_ID} |`, error));
+            if (object.interactive ? setOff(object, elements) : goesOff(object, elements, actor.hitPoints?.value ?? 1)) burstObject(token, object).catch((error) => console.error(`${MODULE_ID} |`, error));
         };
     }
     if (!elements.length) return;

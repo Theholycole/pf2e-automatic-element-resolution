@@ -1,12 +1,13 @@
 // Objects on the map (src/objects.js): a PF2e hazard actor for each kind, in a world folder, with Hardness and Hit Points. Damage to one, or an area
 // of the right element, makes its card; the GM's Apply does the damage, leaves the ground, removes it, and sets off what else that reaches.
 
-import { MODULE_ID, creatureOf, creaturesOf, levelOf, paintSquares, partyLevel } from "./foundry.js";
+import { MODULE_ID, creatureOf, creaturesOf, escapeHTML, levelOf, onMapOf, paintSquares, partyLevel, surfacesOf, wallTest } from "./foundry.js";
 export { partyLevel };
-import { postPlan, retireBursts } from "./cards.js";
+import { gmIds, postPlan, retireBursts } from "./cards.js";
 import { OBJECTS, burstFormula, burstPlan, setOff } from "../src/objects.js";
 import { levelDC } from "../src/reactions.js";
-import { squareKey, touches } from "../src/surfaces.js";
+import { squareKey, squareOf, touches } from "../src/surfaces.js";
+import { objectInteraction } from "../src/interactions.js";
 
 const FOLDER = "Elements: objects";
 export const objectOfActor = (actor) => OBJECTS[actor?.flags?.[MODULE_ID]?.object] ?? null;
@@ -21,7 +22,7 @@ async function objectActor(key) {
         name: object.label, type: "hazard", img: object.img, folder: folder.id,
         system: {
             attributes: { ac: { value: 10 }, hardness: object.hardness, hp: { value: object.hp, max: object.hp }, immunities: [{ type: "object-immunities" }], emitsSound: false },
-            details: { level: { value: 0 }, description: `<p>Hardness ${object.hardness}. Any ${object.triggers.join(" or ")} damage bursts it, however little; anything else has to destroy it. Homebrew.</p>` },
+            details: { level: { value: 0 }, description: object.interactive ? `<p>${object.hint} Reusable: it never bursts, deals no damage and isn't used up. Homebrew.</p>` : `<p>Hardness ${object.hardness}. Any ${object.triggers.join(" or ")} damage bursts it, however little; anything else has to destroy it. Homebrew.</p>` },
             traits: { value: [], rarity: "common", size: { value: "med" } }
         },
         prototypeToken: { name: object.label, actorLink: false, width: 1, height: 1, texture: { src: object.img, tint: object.tint }, disposition: CONST.TOKEN_DISPOSITIONS.NEUTRAL },
@@ -66,6 +67,7 @@ export function claimBurst(scene, state) {
 // Its card. confirm: a spell's area was only placed (the player may still move it), so nothing happens until the GM's Apply, and only one such
 // card can win. Otherwise (0 Hit Points, damage that landed, a burst's chain) it goes at once, and any card still waiting for it does nothing.
 export async function burstObject(token, object, { confirm = false } = {}) {
+    if (object.interactive) return interactObject(token, object);
     const scene = token.parent;
     const key = claimKey(scene, token.id);
     if (claims.has(key)) return;
@@ -83,6 +85,25 @@ export async function burstObject(token, object, { confirm = false } = {}) {
     return postPlan({ ...plan, squares: [], to: undefined, burst: null }, scene, { level: floor });
 }
 
+// A switch, not a barrel (the answering bell, the overgrown gate, the space anchor): its element works it, and it stays. Its partner is the nearest
+// other one of the same kind on the same floor. Its card is a normal plan for the GM to Apply; it never bursts, deals damage or goes.
+export async function interactObject(token, object, elements = []) {
+    const scene = token.parent;
+    const floor = levelOf(scene, token);
+    const centres = creatureOf(token).squares;
+    const [cx, cy] = squareOf(centres[0]);
+    const partner = [...scene.tokens].filter((other) => other.id !== token.id && objectOfActor(other.actor)?.key === object.key && levelOf(scene, other) === floor)
+        .map((other) => ({ other, square: creatureOf(other).squares[0] }))
+        .sort((a, b) => { const [ax, ay] = squareOf(a.square), [bx, by] = squareOf(b.square); return Math.hypot(ax - cx, ay - cy) - Math.hypot(bx - cx, by - cy); })[0];
+    const creatures = creaturesOf(scene, floor).filter((creature) => !objectOfActor(scene.tokens.get(creature.id)?.actor));
+    const plan = objectInteraction(object, token.id, centres, surfacesOf(scene, floor), { receiver: partner?.square ?? null, blocked: wallTest(scene, floor), onMap: onMapOf(scene), creatures });
+    if (!plan) return ChatMessage.create({ speaker: { alias: "Elements" }, whisper: gmIds(), content: `<div class="pf2e-elements-card"><p>${escapeHTML(token.name)}: nothing for it to do here${["music-bell", "space-anchor"].includes(object.key) && !partner ? " (no other one on this floor)" : ""}.</p></div>` });
+    const causes = elements.find((each) => each.element === object.element)?.causes;
+    if (causes?.length) plan.causes = causes;
+    // (A hidden object, or a hidden partner: its square would be on the card, so the card is the GMs'.)
+    return postPlan(plan, scene, { level: floor, once: `${token.id}:${Date.now()}`, secret: Boolean(token.hidden || partner?.other?.hidden) });
+}
+
 // It's gone, and what it reached that it sets off goes too. (Its claim is already made.)
 export async function finishBurst(scene, state) {
     const { tokenId, element, squares } = state.burst;
@@ -97,7 +118,7 @@ export async function onObjectHurt(actor, change) {
     if (!game.users.activeGM?.isSelf) return;
     const object = objectOfActor(actor);
     const token = actor.token ?? actor.getActiveTokens?.(false, true)?.[0];
-    if (!object || !token?.parent) return;
+    if (!object || object.interactive || !token?.parent) return;
     const hp = foundry.utils.getProperty(change, "system.attributes.hp.value");
     if (hp !== undefined && Number(hp) <= 0) await burstObject(token, object);
 }
