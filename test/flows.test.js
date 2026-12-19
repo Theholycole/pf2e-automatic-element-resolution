@@ -304,6 +304,7 @@ test("one barrel, two previews: the first Apply bursts it, the second card does 
     assert.equal(hero.actor.hits, 1);
     assert.ok(!scene.tokens.has("Oil"), "the barrel is gone");
     assert.equal(M.cardOf(second).rejected, true, "the other preview is retired at once");
+    assert.doesNotMatch(first.content, /Nothing has happened yet/, "the winner no longer says it hasn't happened");
     await M.paintSquares(scene, M.cardOf(first).squares, null, { level: "roof" });
     await save(second, "Hero", "failure");
     await M.applyCard(second);

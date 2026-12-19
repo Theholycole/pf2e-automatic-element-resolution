@@ -4,7 +4,7 @@
 
 import { ICEBOUND_SLUG, MODULE_ID, STATE_EFFECTS, coreForcedMove, creatureOf, escapeHTML, isActiveGM, levelOf, paintSquares, surfacesOf } from "./foundry.js";
 import { bestStatistic, onOilPainted } from "./terrain.js";
-import { claimBurst, finishBurst } from "./objects.js";
+import { PREVIEW_NOTE, claimBurst, finishBurst } from "./objects.js";
 import { noteSlide } from "./carry.js";
 import { BASIC_SAVE } from "../src/reactions.js";
 import { hazardAmount } from "../src/terrain.js";
@@ -76,7 +76,8 @@ export function cardHTML(state) {
         return `<tr class="${target.applied ? "applied" : ""}"><td>${escapeHTML(target.name)}</td><td>${degree}</td><td>${target.applied ? '<i class="fa-solid fa-check"></i>' : ""}</td></tr>`;
     }).join("");
     // (A retired card: only why.)
-    const notes = (state.rejected ? (state.notes ?? []).slice(-1) : [...degreeWords(state), ...(state.notes ?? [])]).map((note) => `<p class="pf2e-elements-note">${escapeHTML(note)}</p>`).join("");
+    // (Once it has burst, the preview's "nothing has happened yet" is gone.)
+    const notes = [...degreeWords(state), ...(state.notes ?? []).filter((note) => !(state.groundDone && note === PREVIEW_NOTE))].map((note) => `<p class="pf2e-elements-note">${escapeHTML(note)}</p>`).join("");
     const status = statusLine(state);
     const hasWork = state.targets.length || state.squares?.length || state.changes?.length || state.add?.length || state.remove?.length || state.burst || state.push;
     const apply = state.done || !hasWork ? "" : '<button type="button" data-elements-action="apply" class="pf2e-elements-apply"><i class="fa-solid fa-check-double"></i> Apply (GM)</button>';

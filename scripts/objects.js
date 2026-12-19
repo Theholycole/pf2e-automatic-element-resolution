@@ -43,6 +43,8 @@ export function objectsIn(scene, squares, level = null) {
     return [...scene.tokens].map((token) => ({ token, object: objectOfActor(token.actor) })).filter(({ token, object }) => object && (!level || levelOf(scene, token) === level) && touches(creatureOf(token), squares));
 }
 
+export const PREVIEW_NOTE = "Nothing has happened yet: Apply bursts it.";
+
 // Who has claimed an object's burst: "scene:token" → the group of the card that will burst it, or "now:..." for one that bursts at once. Only one
 // claim ever wins, so one barrel bursts once, however many cards or hits reach it. (On the active GM's client, where everything that bursts runs.)
 const claims = new Map();
@@ -72,7 +74,7 @@ export async function burstObject(token, object, { confirm = false } = {}) {
     // (Placed before objects had levels: level 0, so the party's.)
     const level = token.actor?.level || partyLevel(scene);
     const plan = burstPlan(object, token.id, creatureOf(token).squares, creatures, { dc: levelDC(level), formula: burstFormula(level) });
-    if (confirm) return postPlan({ ...plan, burstAt: creatureOf(token).squares, notes: [...(plan.notes ?? []), "Nothing has happened yet: Apply bursts it."] }, scene, { level: floor });
+    if (confirm) return postPlan({ ...plan, burstAt: creatureOf(token).squares, notes: [...(plan.notes ?? []), PREVIEW_NOTE] }, scene, { level: floor });
     claims.set(key, `now:${token.uuid}`);
     await retireBursts(scene, token.id);
     // (It goes at once: its element on the ground, the object gone, and what that reaches set off. The card is for the saves and the damage.)
