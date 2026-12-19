@@ -1,7 +1,7 @@
 // The GM's Elements window: paint surfaces, place objects, choose the weather, lay fields, and make the items. Picking a surface, object or field
 // and then clicking or dragging on the scene puts it down. Painting a square with what it already is clears it.
 
-import { MODULE_ID, escapeHTML, paintSquares, squareAt, strikeFormula, surfacesOf } from "./foundry.js";
+import { MODULE_ID, escapeHTML, levelOf, paintSquares, squareAt, strikeFormula, surfacesOf } from "./foundry.js";
 import { onOilPainted } from "./terrain.js";
 import { partyLevel, placeObject } from "./objects.js";
 import { paintField, sceneFieldOf, setCycle, setSceneField, cycleOf } from "./fields.js";
@@ -96,7 +96,7 @@ async function onUp() {
         }
     }
     if (left.length) await paintSquares(canvas.scene, left, picked, { lasting });
-    if (picked === "oil" && !clearing) await onOilPainted(canvas.scene, [...keys]);
+    if (picked === "oil" && !clearing) await onOilPainted(canvas.scene, [...keys], levelOf(canvas.scene));
 }
 
 function listen(on) {

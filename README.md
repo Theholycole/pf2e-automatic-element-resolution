@@ -10,7 +10,7 @@ Hovering over a square says what's on it: its surface or field, its rules, its t
 
 ## Reactions
 
-When an element touches a surface or a creature, a card proposes what happens. Each creature rolls its own save from the card, and the GM's Apply does the rest.
+When an element touches a surface or a creature, a card proposes what happens. Each creature rolls its own save from the card, and the GM's Apply does the rest. The card says who still has to roll; press Apply again for those who roll later, and the ground changes only on the first Apply. Creatures you've hidden never appear on a card everyone sees: they get a card of their own, whispered to the GMs, and their rolls and damage messages stay with the GMs too. On a scene with levels, what happens on one floor stays on that floor, whichever floor you're looking at.
 
 | Element | Touches | What happens |
 | --- | --- | --- |
@@ -124,7 +124,7 @@ An area effect's card offers to leave its element's surface: Sow for wood and pl
 
 ## Objects
 
-**Objects** has a barrel and something natural for each of 15 elements, like an oil barrel and a pitch pine, or a poison barrel and a choke fungus. Each is a PF2e hazard with real Hardness and Hit Points (Hardness 5 and 20 HP, or Hardness 10 and 40 HP for stone), so ordinary hits rarely break one. The right element bursts it every time, even for 1 damage, and so does reaching 0 Hit Points, however that happens: its surface goes down at once, the object is gone, and what it reaches that it sets off bursts too. A card follows for the basic Reflex save of those nearby and its damage. Set its level in the Objects tab, which starts at your party's: its damage and DC follow that level, so a burst catching 2 creatures rates about as a typical spell of that level in the Combat Simulator's scale, and one catching 3 does better. A burst can set off the next object.
+**Objects** has a barrel and something natural for each of 15 elements, like an oil barrel and a pitch pine, or a poison barrel and a choke fungus. Each is a PF2e hazard with real Hardness and Hit Points (Hardness 5 and 20 HP, or Hardness 10 and 40 HP for stone), so ordinary hits rarely break one. The right element bursts it every time, even for 1 damage, and so does reaching 0 Hit Points, however that happens: its surface goes down at once, the object is gone, and what it reaches that it sets off bursts too. A spell's area that's only been placed doesn't burst anything yet, since the player may still move it: its card waits for your Apply. A card follows for the basic Reflex save of those nearby and its damage. Set its level in the Objects tab, which starts at your party's: its damage and DC follow that level, so a burst catching 2 creatures rates about as a typical spell of that level in the Combat Simulator's scale, and one catching 3 does better. A burst can set off the next object.
 
 ## Elemental weather
 

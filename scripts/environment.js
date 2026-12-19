@@ -58,7 +58,21 @@ export async function cutEnvironment(scene, keys, level = null) {
 
 // The squares under the sky: open to the map's edge past the walls (only readable on the scene being viewed), without Foundry's no-weather regions.
 // A map walled right round has nowhere open; a no-weather region is the way to mark a room with no walls drawn.
+// (Worked out once and kept until the walls, the regions or the scene change: a round's rain, wind, storms and puddles all share one answer.
+// Building it walks the whole map, so it must never run once per square.)
+const skyCache = new Map();
+export const forgetSky = (scene = null) => (scene ? skyCache.delete(scene.id) : skyCache.clear());
+export let skyBuilds = 0;
 export function skySquares(scene) {
+    const viewed = globalThis.canvas?.scene === scene;
+    const held = skyCache.get(scene.id);
+    if (held && held.viewed === viewed) return held.open;
+    const open = buildSky(scene);
+    skyCache.set(scene.id, { open, viewed });
+    return open;
+}
+function buildSky(scene) {
+    skyBuilds++;
     const size = scene.grid.size;
     const { x, y, width, height } = scene.dimensions.sceneRect;
     const first = Math.floor(x / size), upper = Math.floor(y / size), last = Math.floor((x + width - 1) / size), lower = Math.floor((y + height - 1) / size);

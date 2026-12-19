@@ -37,23 +37,29 @@ export async function placeObject(scene, key, x, y, level = partyLevel(scene)) {
     return scene.createEmbeddedDocuments("Token", [data]);
 }
 
-// The objects on these squares: [{ token, object }].
-export function objectsIn(scene, squares) {
-    return [...scene.tokens].map((token) => ({ token, object: objectOfActor(token.actor) })).filter(({ token, object }) => object && touches(creatureOf(token), squares));
+// The objects on these squares: [{ token, object }]. level: only those on that floor (a scene with levels), so a spell upstairs never reaches
+// the barrel under it.
+export function objectsIn(scene, squares, level = null) {
+    return [...scene.tokens].map((token) => ({ token, object: objectOfActor(token.actor) })).filter(({ token, object }) => object && (!level || levelOf(scene, token) === level) && touches(creatureOf(token), squares));
 }
 
-// Its card. Only one for each object, however many things reach it.
+// Its card. Only one for each object, however many things reach it. confirm: a spell's area was only placed (the player may still move it),
+// so nothing happens until the GM's Apply; otherwise (0 Hit Points, damage that landed, a confirmed burst's chain) it goes at once.
 const bursting = new Set();
-export async function burstObject(token, object) {
+export async function burstObject(token, object, { confirm = false } = {}) {
     if (bursting.has(token.uuid)) return;
-    bursting.add(token.uuid);
-    setTimeout(() => bursting.delete(token.uuid), 10000);
+    // (A card waiting for Apply doesn't hold it: it can still be destroyed meanwhile.)
+    if (!confirm) {
+        bursting.add(token.uuid);
+        setTimeout(() => bursting.delete(token.uuid), 10000);
+    }
     const scene = token.parent;
     const floor = levelOf(scene, token);
     const creatures = creaturesOf(scene, floor).filter((creature) => !objectOfActor(scene.tokens.get(creature.id)?.actor));
     // (Placed before objects had levels: level 0, so the party's.)
     const level = token.actor?.level || partyLevel(scene);
     const plan = burstPlan(object, token.id, creatureOf(token).squares, creatures, { dc: levelDC(level), formula: burstFormula(level) });
+    if (confirm) return postPlan({ ...plan, notes: [...(plan.notes ?? []), "Nothing has happened yet: Apply bursts it."] }, scene, { level: floor });
     // (It goes at once: its element on the ground, the object gone, and what that reaches set off. The card is for the saves and the damage.)
     if (plan.to !== undefined && plan.squares.length) await paintSquares(scene, plan.squares, plan.to, { level: floor });
     await finishBurst(scene, { burst: plan.burst, level: floor });
@@ -64,8 +70,12 @@ export async function burstObject(token, object) {
 export async function finishBurst(scene, state) {
     const { tokenId, element, squares } = state.burst;
     const token = scene.tokens.get(tokenId);
-    if (token) await token.delete();
-    for (const { token: other, object } of objectsIn(scene, squares)) if (other.id !== tokenId && (!state.level || levelOf(scene, other) === state.level) && setOff(object, [{ element }])) await burstObject(other, object);
+    // (Confirmed from a card: it may have burst some other way since. Then it's gone, and so is what it set off.)
+    if (!token) return;
+    bursting.add(token.uuid);
+    setTimeout(() => bursting.delete(token.uuid), 10000);
+    await token.delete();
+    for (const { token: other, object } of objectsIn(scene, squares, state.level ?? null)) if (other.id !== tokenId && setOff(object, [{ element }])) await burstObject(other, object);
 }
 
 // An object brought to 0 Hit Points by anything (a hit, or the GM's own edit) bursts.

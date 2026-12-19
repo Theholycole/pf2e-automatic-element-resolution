@@ -29,10 +29,12 @@ const directOf = (key, tokenId) => {
     return [...hitBy.get(key)];
 };
 
+// level: the floor it happened on, carried from the event (never the floor the GM happens to be looking at).
 async function postOnce(plans, scene, key, level = levelOf(scene)) {
     for (const plan of plans) {
-        // (Two targets of one attack can each change their own square. Lightning through one body is one card, wherever it came in.)
-        const once = `${key}:${plan.key}:${plan.material ?? plan.targets?.[0] ?? ""}:${plan.conducted ? "" : (plan.squares ?? []).join("|")}`;
+        // (Two targets of one attack can each change their own square. Lightning through one body is one card, wherever it came in. The same
+        // squares on two floors are two cards.)
+        const once = `${key}:${level ?? ""}:${plan.key}:${plan.material ?? plan.targets?.[0] ?? ""}:${plan.conducted ? "" : (plan.squares ?? []).join("|")}`;
         if (!cardFor(once)) await postPlan(plan, scene, { from: key, once, level });
     }
 }
@@ -52,7 +54,7 @@ async function react({ scene, token, elements, actor, item, key, creatureOnly = 
     const creature = creatureOf(token);
     const dc = dcFrom(actor, item) ?? sceneDC(scene);
     const level = levelOf(scene, token);
-    if (!creatureOnly) await postOnce(surfacePlans({ source: sourceOf(actor), elements, contact: (creature.elevation ?? 0) > 0 ? [] : creature.squares, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), direct, dc, hazardFormula: hazardFormula(scene), settings: ruleSettings() }), scene, key);
+    if (!creatureOnly) await postOnce(surfacePlans({ source: sourceOf(actor), elements, contact: (creature.elevation ?? 0) > 0 ? [] : creature.squares, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), direct, dc, hazardFormula: hazardFormula(scene), settings: ruleSettings() }), scene, key, level);
     await postOnce(creaturePlans({ elements, creature, dc }), scene, `${key}:${token.id}`, level);
     // (It may already be on a card from an earlier target of the same roll.)
     for (const message of recentCards()) if (cardOf(message).from === key && cardOf(message).conducted) await dropTarget(message, token.id);
@@ -90,14 +92,15 @@ export async function onRegionCreated(region) {
     }
     if (origin.slug === "grease") {
         await paintSquares(scene, contact, "oil", { level });
-        await onOilPainted(scene, contact);
+        await onOilPainted(scene, contact, level);
     }
     const all = elementsFrom({ traits: origin.traits ?? [] });
     if (!all.length) return;
     const item = origin.uuid ? await fromUuid(origin.uuid).catch(() => null) : null;
     const dc = dcFrom(item?.actor, item) ?? sceneDC(scene);
     await postOnce(surfacePlans({ source: sourceOf(item?.actor), elements: all, contact, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), dc, hazardFormula: hazardFormula(scene), settings: ruleSettings() }), scene, region.id, level);
-    for (const { token, object } of objectsIn(scene, contact)) if (setOff(object, all)) await burstObject(token, object);
+    // (Only on the area's floor, and only on the GM's Apply: the player may still move the area.)
+    for (const { token, object } of objectsIn(scene, contact, level)) if (setOff(object, all)) await burstObject(token, object, { confirm: true });
     if (game.settings.get(MODULE_ID, "offerSurfaces")) {
         for (const { element } of all) {
             const plan = leavePlan(origin.name ?? "The effect", element, contact, surfacesOf(scene, level));
@@ -123,8 +126,10 @@ export const canvasSquare = (clientX, clientY) => {
 
 // A message's element, aimed at a square: what's there reacts. Whether anything did.
 export async function reactAtSquare(message, scene, key) {
-    const plans = surfacePlans({ source: sourceOf(message.actor), elements: messageElements(message), contact: [key], surfaces: surfacesOf(scene, levelOf(scene)), creatures: creaturesOf(scene, levelOf(scene)), dc: dcFrom(message.actor, message.item) ?? sceneDC(scene), hazardFormula: hazardFormula(scene), settings: ruleSettings() });
-    await postOnce(plans, scene, `${message.id}:aim:${key}`);
+    // (The GM aims at what they see: the floor in view.)
+    const level = levelOf(scene);
+    const plans = surfacePlans({ source: sourceOf(message.actor), elements: messageElements(message), contact: [key], surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), dc: dcFrom(message.actor, message.item) ?? sceneDC(scene), hazardFormula: hazardFormula(scene), settings: ruleSettings() });
+    await postOnce(plans, scene, `${message.id}:aim:${key}`, level);
     return plans.length > 0;
 }
 
@@ -146,7 +151,7 @@ export async function onItemUsed(message) {
         if (!scene) return;
         const [column, row] = target ? creatureOf(target).squares[0].split(",").map(Number) : [];
         const leave = target ? [squareKey(column, row), squareKey(column + 1, row), squareKey(column, row + 1), squareKey(column + 1, row + 1)] : [];
-        await postOnce([{ key: "grease-cast", title: "Grease makes oil", targets: [], damage: [], leave, leaveMaterial: "oil", notes: [target ? "Or paint its 4 squares from the Elements window." : "Paint its 4 squares from the Elements window, or target a creature first to place them here."] }], scene, message.id);
+        await postOnce([{ key: "grease-cast", title: "Grease makes oil", targets: [], damage: [], leave, leaveMaterial: "oil", notes: [target ? "Or paint its 4 squares from the Elements window." : "Paint its 4 squares from the Elements window, or target a creature first to place them here."] }], scene, message.id, target ? levelOf(scene, target) : levelOf(scene));
         return;
     }
     if (!game.users.activeGM?.isSelf) return;
@@ -158,7 +163,7 @@ export async function onItemUsed(message) {
     const creature = creatureOf(token);
     const contact = burstSquares(creature.squares, use.feet ?? 10);
     if (use.harvest) {
-        await postOnce(surfacePlans({ elements: [{ element: "wood", amount: 0 }], contact, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), direct: [token.id], dc: dcFrom(item.actor, item) ?? sceneDC(scene), hazardFormula: hazardFormula(scene), settings: ruleSettings() }).filter((plan) => plan.key === "harvest"), scene, message.id);
+        await postOnce(surfacePlans({ elements: [{ element: "wood", amount: 0 }], contact, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), direct: [token.id], dc: dcFrom(item.actor, item) ?? sceneDC(scene), hazardFormula: hazardFormula(scene), settings: ruleSettings() }).filter((plan) => plan.key === "harvest"), scene, message.id, level);
         return;
     }
     const plan = leavePlan(item.name, use.element, contact, surfacesOf(scene, level));
@@ -193,7 +198,12 @@ export async function onCombatUpdate(combat, change, options) {
     for (const [index, level] of levels.entries()) {
         const surfaces = surfacesOf(scene, level);
         const weather = index === 0 ? groundWeather(scene) : { rain: false, freezing: null, wind: null, hot: false };
-        const puddles = index === 0 && isSoakingRain(scene) ? rainPuddles(bareSquares(scene, surfaces).filter((key) => skySquares(scene).has(key)), game.settings.get(MODULE_ID, "rainPuddles"), (n) => Math.floor(CONFIG.Dice.randomUniform() * n)) : null;
+        const count = game.settings.get(MODULE_ID, "rainPuddles");
+        let puddles = null;
+        if (index === 0 && count > 0 && isSoakingRain(scene)) {
+            const sky = skySquares(scene);
+            puddles = rainPuddles(bareSquares(scene, surfaces).filter((key) => sky.has(key)), count, (n) => Math.floor(CONFIG.Dice.randomUniform() * n));
+        }
         if (!surfaces.length && !puddles) continue;
         const d20 = () => Math.ceil(CONFIG.Dice.randomUniform() * 20);
         const settings = tickSettings();

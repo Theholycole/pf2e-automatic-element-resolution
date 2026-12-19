@@ -19,16 +19,35 @@ const CONDITION_WORDS = { maddened: "confused until the end of its next turn", d
 export const cardOf = (message) => message?.flags?.[MODULE_ID]?.[CARD] ?? null;
 const identifierOf = (messageId, targetId) => `${MODULE_ID}:${messageId}:${targetId}`;
 
-// Post a plan's card. source: the damage roll's message id it came from, and the key that stops a second card for the same thing.
+// The GMs, for what only they may see.
+export const gmIds = () => (game.users?.filter?.((user) => user.isGM) ?? []).map((user) => user.id);
+// A token the GM has hidden: it's never named on a card everyone sees.
+const isHidden = (token) => Boolean((token?.document ?? token)?.hidden);
+
+// Post a plan's card. source: the damage roll's message id it came from, and the key that stops a second card for the same thing. Hidden
+// creatures go on a card of their own, whispered to the GMs, with the same damage; if every creature it hits is hidden, the whole card is the GMs'.
 export async function postPlan(plan, scene, { from = null, once = null, fromMove = null, level = levelOf(scene) } = {}) {
     const damage = [];
     for (const part of plan.damage ?? []) {
         if (part.formula) damage.push({ type: part.type, amount: (await new Roll(part.formula).evaluate()).total, formula: part.formula });
         else damage.push({ type: part.type, amount: part.amount });
     }
-    const targets = (plan.targets ?? []).map((id) => scene.tokens.get(id)).filter((token) => token?.actor).map((token) => ({ id: token.id, tokenUuid: token.uuid, actorUuid: token.actor.uuid, name: token.name, degree: null, total: null, applied: false }));
-    const state = { level, key: plan.key, title: plan.title, sceneId: scene.id, from, once, fromMove, element: plan.element, damage, check: plan.check, penalties: plan.penalties ?? {}, degrees: plan.degrees ?? {}, conducted: Boolean(plan.conducted), targets, squares: plan.squares ?? [], material: plan.material ?? null, to: plan.to, add: plan.add ?? [], remove: plan.remove ?? [], notes: plan.notes ?? [], hazard: plan.hazard ?? null, putOut: Boolean(plan.putOut), changes: plan.changes ?? [], leave: plan.leave ?? [], leaveMaterial: plan.leaveMaterial ?? "water", doubled: plan.doubled ?? [], burst: plan.burst ?? null, push: plan.push ?? null, done: false };
-    return ChatMessage.create({ content: cardHTML(state), speaker: { alias: "Elements" }, flags: { [MODULE_ID]: { [CARD]: state } } });
+    const tokens = (plan.targets ?? []).map((id) => scene.tokens.get(id)).filter((token) => token?.actor);
+    const row = (token) => ({ id: token.id, tokenUuid: token.uuid, actorUuid: token.actor.uuid, name: token.name, degree: null, total: null, applied: false });
+    const only = (ids, map = {}) => Object.fromEntries(Object.entries(map).filter(([id]) => ids.has(id)));
+    const stateFor = (list, extra = {}) => {
+        const ids = new Set(list.map((token) => token.id));
+        return { level, key: plan.key, title: plan.title, sceneId: scene.id, from, once, fromMove, element: plan.element, damage, check: plan.check, penalties: only(ids, plan.penalties), degrees: plan.degrees ?? {}, conducted: Boolean(plan.conducted), targets: list.map(row), squares: plan.squares ?? [], material: plan.material ?? null, to: plan.to, add: plan.add ?? [], remove: plan.remove ?? [], notes: plan.notes ?? [], hazard: plan.hazard ?? null, putOut: Boolean(plan.putOut), changes: plan.changes ?? [], leave: plan.leave ?? [], leaveMaterial: plan.leaveMaterial ?? "water", doubled: (plan.doubled ?? []).filter((id) => ids.has(id)), burst: plan.burst ?? null, push: plan.push ?? null, groundDone: false, done: false, ...extra };
+    };
+    const post = (state, whisper = null) => ChatMessage.create({ content: cardHTML(state), speaker: { alias: "Elements" }, ...(whisper ? { whisper } : {}), flags: { [MODULE_ID]: { [CARD]: state } } });
+    const hidden = tokens.filter(isHidden);
+    if (!hidden.length) return post(stateFor(tokens));
+    const seen = tokens.filter((token) => !isHidden(token));
+    if (!seen.length) return post(stateFor(tokens, { secret: true }), gmIds());
+    // (The ground, an object's burst and a surface to leave go on the card everyone sees, once.)
+    const shown = await post(stateFor(seen));
+    await post(stateFor(hidden, { secret: true, squares: [], to: undefined, changes: [], leave: [], burst: null, notes: [...(plan.notes ?? []), "Hidden creatures: only the GMs see this card."] }), gmIds());
+    return shown;
 }
 
 const groundLine = (state) => {
@@ -50,6 +69,7 @@ export function cardHTML(state) {
         return `<tr class="${target.applied ? "applied" : ""}"><td>${escapeHTML(target.name)}</td><td>${degree}</td><td>${target.applied ? '<i class="fa-solid fa-check"></i>' : ""}</td></tr>`;
     }).join("");
     const notes = [...degreeWords(state), ...(state.notes ?? [])].map((note) => `<p class="pf2e-elements-note">${escapeHTML(note)}</p>`).join("");
+    const status = statusLine(state);
     const hasWork = state.targets.length || state.squares?.length || state.changes?.length || state.add?.length || state.remove?.length || state.burst || state.push;
     const apply = state.done || !hasWork ? "" : '<button type="button" data-elements-action="apply" class="pf2e-elements-apply"><i class="fa-solid fa-check-double"></i> Apply (GM)</button>';
     const leave = state.leave?.length ? '<button type="button" data-elements-action="leave" class="pf2e-elements-leave"><i class="fa-solid fa-droplet"></i> ' + (state.leaveMaterial === "plants" ? "Sow" : state.leaveMaterial === "water" ? "Leave a puddle" : `Leave ${(SURFACES[state.leaveMaterial]?.label ?? state.leaveMaterial).toLowerCase()}`) + ' (GM)</button>' : "";
@@ -57,8 +77,22 @@ export function cardHTML(state) {
         <header><strong>${escapeHTML(state.title)}</strong></header>
         ${check}${damage}${groundLine(state)}
         ${rows ? `<table class="pf2e-elements-targets"><tbody>${rows}</tbody></table>` : ""}
-        ${apply}${leave}${notes}
+        ${status}${apply}${leave}${notes}
     </div>`;
+}
+
+// Where the card stands: who still has to roll, and what Apply has done so far.
+function statusLine(state) {
+    const total = state.targets.length;
+    const applied = state.targets.filter((target) => target.applied).length;
+    const waiting = state.check ? state.targets.filter((target) => !target.applied && !target.degree).map((target) => target.name) : [];
+    let text = "";
+    if (state.done) text = "Applied.";
+    else if (applied && waiting.length) text = `Applied to ${applied} of ${total}. Waiting for ${waiting.join(", ")}: Apply again once they've rolled.`;
+    else if (applied) text = `Applied to ${applied} of ${total}. ${state.targets.filter((target) => !target.applied).map((target) => target.name).join(", ")} rolled: Apply again.`;
+    else if (waiting.length && waiting.length < total) text = `Waiting for ${waiting.join(", ")} to roll.`;
+    else if (state.check && total && !waiting.length) text = "Everyone has rolled: ready to Apply.";
+    return text ? `<p class="pf2e-elements-status">${escapeHTML(text)}</p>` : "";
 }
 
 export function bindCard(message, html) {
@@ -77,8 +111,7 @@ export function bindCard(message, html) {
         button.disabled = true;
         try {
             if (button.dataset.elementsAction === "roll") await rollTarget(message, button.dataset.target);
-            else if (button.dataset.elementsAction === "leave") await leaveSurface(message);
-            else await applyCard(message);
+            else await askActiveGM(message, button.dataset.elementsAction === "leave" ? "leave" : "apply");
         } catch (error) {
             ui.notifications.error(error.message);
             console.error(`${MODULE_ID} |`, error);
@@ -88,7 +121,7 @@ export function bindCard(message, html) {
     }));
 }
 
-async function rollTarget(message, targetId) {
+export async function rollTarget(message, targetId) {
     const state = cardOf(message);
     const target = state.targets.find((entry) => entry.id === targetId);
     const actor = target ? await fromUuid(target.actorUuid) : null;
@@ -96,7 +129,10 @@ async function rollTarget(message, targetId) {
     if (!actor.isOwner) throw new Error(`Only ${target.name}'s owner or the GM rolls for it.`);
     const penalty = state.penalties?.[targetId];
     const modifiers = penalty ? [new game.pf2e.Modifier({ label: penalty.label, modifier: penalty.value, type: "circumstance" })] : [];
-    await actor.getStatistic(state.check.statistic).roll({ dc: { value: state.check.dc, label: `${state.title} DC` }, identifier: identifierOf(message.id, targetId), skipDialog: true, extraRollOptions: ["elements", ...(state.element ? [`item:trait:${state.element}`, state.element] : [])], ...(modifiers.length ? { modifiers } : {}) });
+    // (A hidden creature's roll stays with the GMs too.)
+    // (Foundry 14 and PF2e 8.6: a message mode, "gm", as PF2e's own roll for a hidden combatant's initiative.)
+    const secret = state.secret ? { messageMode: "gm" } : {};
+    await actor.getStatistic(state.check.statistic).roll({ dc: { value: state.check.dc, label: `${state.title} DC` }, identifier: identifierOf(message.id, targetId), skipDialog: true, extraRollOptions: ["elements", ...(state.element ? [`item:trait:${state.element}`, state.element] : [])], ...(modifiers.length ? { modifiers } : {}), ...secret });
 }
 
 // A roll's message from a card's button (any client posts it; the active GM records it on the card).
@@ -106,20 +142,56 @@ export async function onRollMessage(message) {
     if (typeof identifier !== "string" || !identifier.startsWith(`${MODULE_ID}:`)) return;
     const [, messageId, targetId] = identifier.split(":");
     const card = game.messages.get(messageId);
-    const state = cardOf(card);
-    if (!state) return;
+    if (!cardOf(card)) return;
     const outcome = message.flags.pf2e.context.outcome;
     const total = message.rolls?.[0]?.total ?? null;
-    await writeState(card, { ...state, targets: state.targets.map((target) => (target.id === targetId ? { ...target, degree: outcome ?? target.degree, total } : target)) });
+    // (In the card's queue, from its state as it is by then: two saves at once both count.)
+    await onCardQueue(card, async (card) => {
+        const state = cardOf(card);
+        await writeState(card, { ...state, targets: state.targets.map((target) => (target.id === targetId && !target.applied ? { ...target, degree: outcome ?? target.degree, total } : target)) });
+    });
 }
 
 const writeState = (message, state) => message.update({ content: cardHTML(state), [`flags.${MODULE_ID}.${CARD}`]: state });
 
+// Everything that changes a card goes through its queue on the active GM's client, one at a time, each reading the card as the last one left
+// it: two saves at once both count, and two presses of Apply apply once.
+const queues = new WeakMap();
+const currentOf = (message) => game.messages?.get?.(message?.id) ?? message;
+export function onCardQueue(message, work) {
+    const card = currentOf(message);
+    const next = (queues.get(card) ?? Promise.resolve()).catch(() => null).then(() => work(currentOf(card)));
+    queues.set(card, next);
+    return next;
+}
+
+// A GM's Apply or Leave: done on the active GM's client (another GM's press is sent there), in the card's queue.
+// (A function: foundry.js and this module import each other, so MODULE_ID isn't there yet while this one loads.)
+const socketName = () => `module.${MODULE_ID}`;
+async function askActiveGM(message, action) {
+    if (!game.user.isGM) throw new Error("Only the GM applies a card.");
+    if (isActiveGM()) return action === "leave" ? leaveSurface(message) : applyCard(message);
+    game.socket.emit(socketName(), { action, messageId: message.id, userId: game.user.id });
+    ui.notifications.info("Sent to the active GM's client.");
+}
+export function listenForCards() {
+    game.socket?.on?.(socketName(), (data) => {
+        if (!isActiveGM() || !game.users.get(data?.userId)?.isGM) return;
+        const message = game.messages.get(data.messageId);
+        if (!cardOf(message)) return;
+        const run = data.action === "leave" ? leaveSurface(message) : data.action === "apply" ? applyCard(message) : null;
+        run?.catch((error) => console.error(`${MODULE_ID} |`, error));
+    });
+}
+
 // A creature the effect went on to hit directly: off an open card, so it isn't hit twice.
 export async function dropTarget(message, tokenId) {
-    const state = cardOf(message);
-    if (!message.isOwner || !state?.targets.some((target) => target.id === tokenId && !target.applied)) return;
-    await writeState(message, { ...state, targets: state.targets.filter((target) => target.id !== tokenId) });
+    if (!message.isOwner) return;
+    await onCardQueue(message, async (card) => {
+        const state = cardOf(card);
+        if (!state?.targets.some((target) => target.id === tokenId && !target.applied)) return;
+        await writeState(card, { ...state, targets: state.targets.filter((target) => target.id !== tokenId) });
+    });
 }
 
 const damageRollClass = () => (CONFIG.Dice?.rolls ?? []).find((roll) => roll?.name === "DamageRoll");
@@ -153,7 +225,11 @@ async function addCondition(actor, condition) {
 // The GM's Leave a surface: its element's surface on those squares that are still bare.
 export async function leaveSurface(message) {
     if (!game.user.isGM) throw new Error("Only the GM leaves a surface.");
+    return onCardQueue(message, leaveNow);
+}
+async function leaveNow(message) {
     const state = cardOf(message);
+    if (!state?.leave?.length) return;
     const scene = game.scenes.get(state.sceneId);
     if (!scene) return;
     const level = state.level ?? undefined;
@@ -161,7 +237,7 @@ export async function leaveSurface(message) {
     const bare = state.leave.filter((key) => !taken.has(key));
     if (bare.length) {
         await paintSquares(scene, bare, state.leaveMaterial, { level });
-        if (state.leaveMaterial === "oil") await onOilPainted(scene, bare);
+        if (state.leaveMaterial === "oil") await onOilPainted(scene, bare, level ?? null);
     }
     await writeState(message, { ...state, leave: [] });
 }
@@ -169,7 +245,7 @@ export async function leaveSurface(message) {
 // Frozen's way out: the creature or an adjacent ally spends an Interact, and its owner or the GM presses this.
 const THAW = 4;
 async function postThaw(token) {
-    await ChatMessage.create({ speaker: { alias: "Elements" }, content: `<div class="pf2e-elements-card"><p>${escapeHTML(token.name)} is Frozen. An Interact from it or an adjacent ally breaks off some of the ice.</p><button type="button" data-elements-thaw="${token.uuid}"><i class="fa-solid fa-icicles"></i> Interact: Frozen \u2212${THAW}</button></div>`, flags: { [MODULE_ID]: { thaw: token.uuid } } });
+    await ChatMessage.create({ speaker: { alias: "Elements" }, ...(isHidden(token) ? { whisper: gmIds() } : {}), content: `<div class="pf2e-elements-card"><p>${escapeHTML(token.name)} is Frozen. An Interact from it or an adjacent ally breaks off some of the ice.</p><button type="button" data-elements-thaw="${token.uuid}"><i class="fa-solid fa-icicles"></i> Interact: Frozen \u2212${THAW}</button></div>`, flags: { [MODULE_ID]: { thaw: token.uuid } } });
 }
 
 export function bindThaw(message, html) {
@@ -205,7 +281,7 @@ export async function onThawRequest(message) {
 
 // Stuck in the ice: its Escape, against the DC that froze it, as often as it likes.
 async function postEscape(token, dc) {
-    await ChatMessage.create({ speaker: { alias: "Elements" }, content: `<div class="pf2e-elements-card"><p>${escapeHTML(token.name)} is stuck in the ice, until it Escapes or the ice breaks or melts.</p><button type="button" data-elements-escape><i class="fa-solid fa-person-running"></i> Escape, DC ${dc}</button></div>`, flags: { [MODULE_ID]: { escape: { uuid: token.uuid, dc } } } });
+    await ChatMessage.create({ speaker: { alias: "Elements" }, ...(isHidden(token) ? { whisper: gmIds() } : {}), content: `<div class="pf2e-elements-card"><p>${escapeHTML(token.name)} is stuck in the ice, until it Escapes or the ice breaks or melts.</p><button type="button" data-elements-escape><i class="fa-solid fa-person-running"></i> Escape, DC ${dc}</button></div>`, flags: { [MODULE_ID]: { escape: { uuid: token.uuid, dc } } } });
 }
 
 export function bindEscape(message, html) {
@@ -248,10 +324,22 @@ async function slide(token, push) {
     await forcedMove(token, { point, direction: "away", feet: push.feet, reason: push.reason ?? "Ice" });
 }
 
+// PF2e's "takes N damage" message for a hidden creature, from a GMs' card: whispered to the GMs too, before it's sent (PF2e only whispers
+// it with its secret-damage setting on).
+const hushed = new Set();
+export function hushDamage(message) {
+    if (message.flags?.pf2e?.context?.type !== "damage-taken" || !hushed.has(message.speaker?.token)) return;
+    message.updateSource({ whisper: gmIds() });
+}
+
 // The GM's Apply: damage by each degree, conditions, states, then the ground. Creatures yet to roll stay for another press.
 export async function applyCard(message) {
     if (!game.user.isGM) throw new Error("Only the GM applies a card.");
+    return onCardQueue(message, applyNow);
+}
+async function applyNow(message) {
     const state = cardOf(message);
+    if (!state || state.done) return;
     const DamageRoll = damageRollClass();
     const targets = [];
     const stuck = [];
@@ -262,7 +350,8 @@ export async function applyCard(message) {
         }
         const token = await fromUuid(target.tokenUuid).catch(() => null);
         const actor = token?.actor;
-        if (actor) {
+        if (actor && state.secret) hushed.add(token.id);
+        if (actor) try {
             const share = (!state.check ? 1 : state.check.basic ? BASIC_SAVE[target.degree] ?? 1 : 1) * (state.doubled?.includes(target.id) ? 2 : 1);
             const formulas = (state.damage ?? []).map((part) => [state.hazard ? hazardAmount(part.amount, state.hazard, actor.attributes ?? {}) : Math.floor(part.amount * share), part.type]).filter(([amount]) => amount > 0).map(([amount, type]) => `${amount}[${type}]`);
             // (The conducted mark: this damage can't set off another conduction.)
@@ -283,17 +372,22 @@ export async function applyCard(message) {
             for (const key of state.add ?? []) await setState(actor, key, true);
             for (const key of state.remove ?? []) await setState(actor, key, false);
             if (state.push) await slide(token, state.push);
+        } finally {
+            hushed.delete(token.id);
         }
         targets.push({ ...target, applied: true });
     }
     const scene = game.scenes.get(state.sceneId);
     const level = state.level ?? undefined;
-    if (scene && state.to !== undefined && !state.done && state.squares?.length) await paintSquares(scene, state.squares, state.to, { level, from: state.material });
-    if (scene && !state.done) for (const change of state.changes ?? []) await paintSquares(scene, change.keys, change.to, { level, from: change.material });
+    // (The ground and an object's burst happen on the first Apply only: a later press for a late roll doesn't paint again.)
+    // (A card from before groundDone was kept: if anyone on it was applied, its ground was too.)
+    const ground = scene && !state.groundDone && !(state.groundDone === undefined && state.targets.some((target) => target.applied));
+    if (ground && state.to !== undefined && state.squares?.length) await paintSquares(scene, state.squares, state.to, { level, from: state.material });
+    if (ground) for (const change of state.changes ?? []) await paintSquares(scene, change.keys, change.to, { level, from: change.material });
     for (const { actor, token } of stuck) {
         await setState(actor, "icebound", true);
         await postEscape(token, state.check?.dc);
     }
-    if (scene && state.burst && !state.done) await finishBurst(scene, state);
-    await writeState(message, { ...state, targets, done: targets.every((target) => target.applied) });
+    if (ground && state.burst) await finishBurst(scene, state);
+    await writeState(message, { ...state, targets, groundDone: state.groundDone || Boolean(scene), done: targets.every((target) => target.applied) });
 }

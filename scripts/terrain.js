@@ -1,7 +1,7 @@
 // A surface's rules in play (src/terrain.js): its region's behaviors, the Effect a creature holds inside it, and its events. The script
 // behavior reaches this module through CONFIG, on the active GM's client.
 
-import { MODULE_ID, creatureOf, isActiveGM, ruleSquaresOf, surfaceMaterial, surfaceDC, surfaceVisibility } from "./foundry.js";
+import { MODULE_ID, creatureOf, inLevel, isActiveGM, levelOf, ruleSquaresOf, surfaceMaterial, surfaceDC, surfaceVisibility } from "./foundry.js";
 import { postPlan, stackState } from "./cards.js";
 import { syncSceneField } from "./fields.js";
 import { fieldEffect } from "../src/fields.js";
@@ -110,12 +110,14 @@ async function removeInside(actor, region) {
 }
 
 // The Effect on exactly those inside it now: after painting, and when a reaction changes the ground.
+// (Only those on the region's floor: the same square upstairs is somewhere else.)
+const onFloorOf = (region, token) => inLevel(region, levelOf(region.parent, token));
 export async function syncInside(region) {
     if (!rulesOf(region).effect) return;
     const squares = ruleSquaresOf(region);
     for (const token of region.parent.tokens) {
         if (!isCreature(token.actor)) continue;
-        if (touches(creatureOf(token), squares, { cloud: isCloud(region) || Boolean(fieldOf(region)) })) await addInside(token, region);
+        if (onFloorOf(region, token) && touches(creatureOf(token), squares, { cloud: isCloud(region) || Boolean(fieldOf(region)) })) await addInside(token, region);
         else await removeInside(token.actor, region);
     }
 }
@@ -130,13 +132,13 @@ export async function onSurfaceDeleted(region) {
 
 export const bestStatistic = (actor, statistics) => statistics.reduce((best, slug) => ((actor.getStatistic?.(slug)?.mod ?? -Infinity) > (actor.getStatistic?.(best)?.mod ?? -Infinity) ? slug : best), statistics[0]);
 
-// Oil just painted: those standing there pick up a stack and save, as Grease.
-export async function onOilPainted(scene, keys) {
+// Oil just painted: those standing there pick up a stack and save, as Grease. level: the floor it was painted on.
+export async function onOilPainted(scene, keys, level = levelOf(scene)) {
     for (const token of scene.tokens) {
-        if (!isCreature(token.actor) || !touches(creatureOf(token), keys)) continue;
+        if (!isCreature(token.actor) || (level && levelOf(scene, token) !== level) || !touches(creatureOf(token), keys)) continue;
         await stackState(token.actor, "oil", 1);
         const rules = terrainRules("oil", { dc: surfaceDC(token.actor) });
-        await postPlan(greasePlan(rules, token, bestStatistic(token.actor, rules.balance.statistics)), scene);
+        await postPlan(greasePlan(rules, token, bestStatistic(token.actor, rules.balance.statistics)), scene, { level: levelOf(scene, token) });
     }
 }
 
@@ -145,8 +147,10 @@ export async function regionEvent(region, behavior, event) {
     if (!isActiveGM() || !(surfaceMaterial(region) || fieldOf(region))) return;
     const token = event?.data?.token;
     if (!isCreature(token?.actor)) return;
+    // (A region event for a creature on another floor: not its business. Height counts from the creature's own floor.)
+    if (event.name !== "tokenExit" && !onFloorOf(region, token)) return;
     const rules = rulesOf(region, token.actor);
-    const aloft = !isCloud(region) && !fieldOf(region) && ((token._source ?? token).elevation ?? 0) > 0;
+    const aloft = !isCloud(region) && !fieldOf(region) && (creatureOf(token).elevation ?? 0) > 0;
     switch (event.name) {
         case "tokenEnter":
             if (!aloft) await addInside(token, region);
@@ -157,7 +161,7 @@ export async function regionEvent(region, behavior, event) {
             if (fieldOf(region)) await syncSceneField(region.parent);
             return;
         case "tokenTurnStart":
-            if (rules.hazard && rules.hazard.when !== "enter" && !aloft && !immuneTo(token.actor, rules.hazard.type)) await postPlan(hazardPlan(rules, token), region.parent);
+            if (rules.hazard && rules.hazard.when !== "enter" && !aloft && !immuneTo(token.actor, rules.hazard.type)) await postPlan(hazardPlan(rules, token), region.parent, { level: levelOf(region.parent, token) });
             return;
     }
 }

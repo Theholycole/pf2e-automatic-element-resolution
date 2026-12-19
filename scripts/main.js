@@ -1,13 +1,13 @@
 // PF2e Automatic Element Resolution: a battlefield that reacts to elements. See docs/design.md.
 
 import { MODULE_ID, isActiveGM, isLimnedItem, limnedOf, paintSquares, registerSettings, surfacesOf } from "./foundry.js";
-import { applyCard, bindCard, bindEscape, bindThaw, onRollMessage, onThawRequest, postPlan, releaseFromIce } from "./cards.js";
+import { applyCard, bindCard, bindEscape, bindThaw, hushDamage, listenForCards, onRollMessage, onThawRequest, postPlan, releaseFromIce } from "./cards.js";
 import { onApplyDamage, onCombatUpdate, onDamageMessage, onItemUsed, onRegionCreated } from "./triggers.js";
 import { openPaint } from "./paint.js";
 import { installNeutralFields, syncSceneField } from "./fields.js";
 import { migrateSurfaces, onSurfaceDeleted, regionEvent } from "./terrain.js";
 import { healingGroundTurn, onTokenMoved, onTurnChange } from "./carry.js";
-import { ENVIRONMENT_ID, syncRain } from "./environment.js";
+import { ENVIRONMENT_ID, forgetSky, syncRain } from "./environment.js";
 import { onObjectHurt } from "./objects.js";
 import { stormTurn } from "./storms.js";
 import { installHover } from "./hover.js";
@@ -28,6 +28,7 @@ Hooks.once("ready", () => {
     const module = game.modules.get(MODULE_ID);
     if (module) module.api = Object.freeze({ paintSquares, surfacesOf, postPlan, applyCard, openPaint });
     game.modules.get("pf2e-resolution-core")?.api?.patches?.damage?.onApply?.({ module: MODULE_ID, before: onApplyDamage });
+    listenForCards();
     migrateSurfaces().catch((error) => console.error(`${MODULE_ID} |`, error));
 });
 
@@ -37,6 +38,15 @@ Hooks.on("createChatMessage", safely(async (message) => {
     await onDamageMessage(message);
     await onItemUsed(message);
 }));
+// (The open sky changes with the walls, the regions and the scene's size.)
+// (Only roofs matter among regions: a Suppress Weather behavior. The module's own surfaces change every round and don't touch the sky.)
+const roofed = (region) => [...(region?.behaviors ?? [])].some((behavior) => behavior.type === "suppressWeather");
+for (const hook of ["createWall", "updateWall", "deleteWall"]) Hooks.on(hook, (wall) => forgetSky(wall.parent));
+for (const hook of ["createRegion", "updateRegion", "deleteRegion"]) Hooks.on(hook, (region) => roofed(region) && forgetSky(region.parent));
+for (const hook of ["createRegionBehavior", "updateRegionBehavior", "deleteRegionBehavior"]) Hooks.on(hook, (behavior) => behavior.type === "suppressWeather" && forgetSky(behavior.parent?.parent));
+Hooks.on("updateScene", (scene, change) => ["width", "height", "grid", "padding", "levels"].some((key) => key in (change ?? {})) && forgetSky(scene));
+Hooks.on("canvasReady", () => forgetSky());
+Hooks.on("preCreateChatMessage", (message) => { try { hushDamage(message); } catch (error) { console.error(`${MODULE_ID} |`, error); } });
 Hooks.on("createRegion", safely(onRegionCreated));
 Hooks.on("deleteRegion", safely(onSurfaceDeleted));
 Hooks.on("updateCombat", safely(onCombatUpdate));
