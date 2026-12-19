@@ -86,7 +86,10 @@ function makeRegion(scene, data) {
         delete: async () => {
             scene.regions.splice(scene.regions.indexOf(region), 1);
         },
-        testPoint: ({ x, y }) => region.shapes.some((shape) => x >= shape.x && x < shape.x + shape.width && y >= shape.y && y < shape.y + shape.height)
+        testPoint: ({ x, y }) => {
+            const inside = (shape) => x >= shape.x && x < shape.x + shape.width && y >= shape.y && y < shape.y + shape.height;
+            return region.shapes.some((shape) => !shape.hole && inside(shape)) && !region.shapes.some((shape) => shape.hole && inside(shape));
+        }
     };
     region.uuid = `Scene.scene.Region.${region.id}`;
     scene.regions.push(region);
@@ -661,4 +664,143 @@ test("rain Wet after quick moves ends as the last place calls for, both ways, an
     await M.env.syncRain(scene);
     assert.equal(rainWet(), 0);
     assert.ok(effects.some((effect) => effect.id === "potion"));
+});
+
+// Review m4: the brush, Undo, spell areas and the storm's look.
+const loadPaint = async () => ({ P: await import("../scripts/paint.js"), U: await import("../scripts/undo.js"), S: await import("../scripts/storms.js") });
+const squaresOf = (scene, level, material) => M.surfacesOf(scene, level).filter((surface) => surface.material === material).flatMap((surface) => surface.squares).sort();
+
+test("Undo (review m4 S1): it puts back only its own squares on its floor, refuses once they've changed, and a stroke that changed nothing leaves none", { skip }, async () => {
+    const { scene } = world();
+    const { P, U } = await loadPaint();
+    P.setMode("paint");
+    P.pick("grass");
+    await P.applyBrush(["1,1", "2,1"], { level: "roof" });
+    // (A card, meanwhile, freezes ice downstairs, and in the same region kind on the roof elsewhere.)
+    await M.paintSquares(scene, ["1,1"], "ice", { level: "base" });
+    await M.paintSquares(scene, ["5,5"], "grass", { level: "roof" });
+    const done = await U.undo(scene);
+    assert.equal(done.changed, 2);
+    assert.deepEqual(squaresOf(scene, "base", "ice"), ["1,1"], "the ice downstairs stays");
+    assert.deepEqual(squaresOf(scene, "roof", "grass"), ["5,5"], "the other grass on the roof stays");
+    // Changed since: refused, nothing lost.
+    await P.applyBrush(["3,3"], { level: "base" });
+    await M.paintSquares(scene, ["3,3"], "water", { level: "base" });
+    assert.deepEqual(await U.undo(scene), { refused: true });
+    assert.deepEqual(squaresOf(scene, "base", "water"), ["3,3"]);
+    // A round's ages count as a change.
+    await P.applyBrush(["4,4"], { level: "base" });
+    const grass = M.surfacesOf(scene, "base").find((surface) => surface.material === "grass");
+    await M.writeAges(scene, { [grass.id]: { "4,4": 2 } });
+    assert.deepEqual(await U.undo(scene), { refused: true });
+    // A no-op erase leaves the earlier stroke's Undo in place.
+    await P.applyBrush(["6,6"], { level: "base" });
+    P.setMode("erase");
+    P.pick("oil");
+    await P.applyBrush(["6,6"], { level: "base" });
+    P.setMode("paint");
+    assert.ok(U.canUndo(scene));
+    assert.equal((await U.undo(scene)).changed, 1);
+    assert.deepEqual(squaresOf(scene, "base", "grass"), ["4,4"]);
+});
+
+test("Erase this surface only takes its own material off the environment's terrain (review m4 spec 2)", { skip }, async () => {
+    const { scene } = world();
+    const { P, U } = await loadPaint();
+    makeRegion(scene, { name: "Ice", levels: ["base"], shapes: [{ type: "rectangle", x: 100, y: 100, width: 200, height: 100 }], flags: { [M.env.ENVIRONMENT_ID]: { terrain: { key: "ice" } } } });
+    P.setMode("erase");
+    P.pick("oil");
+    await P.applyBrush(["1,1"], { level: "base" });
+    assert.deepEqual(squaresOf(scene, "base", "ice"), ["1,1", "2,1"], "no hole cut");
+    assert.ok(!U.canUndo(scene), "and no Undo for nothing");
+    P.pick("ice");
+    await P.applyBrush(["1,1"], { level: "base" });
+    assert.deepEqual(squaresOf(scene, "base", "ice"), ["2,1"]);
+    await U.undo(scene);
+    assert.deepEqual(squaresOf(scene, "base", "ice"), ["1,1", "2,1"], "Undo takes the hole out again");
+    P.setMode("paint");
+});
+
+test("A stroke keeps the brush it began with (review m4 S4): switching to Acid while Water is being written changes nothing", { skip }, async () => {
+    const { scene } = world();
+    const { P } = await loadPaint();
+    await M.paintSquares(scene, ["1,1"], "burning", { level: "base" });
+    P.setMode("paint");
+    P.pick("water");
+    const stroke = P.applyBrush(["1,1", "2,1"], { level: "base" });
+    P.pick("acid");
+    await stroke;
+    assert.deepEqual(squaresOf(scene, "base", "acid"), []);
+    assert.deepEqual(squaresOf(scene, "base", "water"), ["1,1", "2,1"], "water puts the fire out and lies there too");
+    assert.deepEqual(squaresOf(scene, "base", "burning"), []);
+});
+
+const area = (scene, { name, levels, keys }) => {
+    const region = makeRegion(scene, { name, levels, flags: { pf2e: { areaShape: "burst", origin: { name } } } });
+    region.cover = keys;
+    region.getCoverage = () => ({ covered: region.cover.map((key) => { const [j, i] = key.split(",").map(Number); return { i, j }; }) });
+    return region;
+};
+
+test("Spell areas (review m4 S2, S3): two placed together are both kept, and one moved to another floor is kept on that floor", { skip }, async () => {
+    const { scene } = world();
+    const setFlag = scene.setFlag;
+    scene.setFlag = async (...args) => { await new Promise((resolve) => setTimeout(resolve, 4)); return setFlag(...args); };
+    await M.onRegionCreated(area(scene, { name: "First", levels: ["base"], keys: ["0,0"] }));
+    const second = area(scene, { name: "Second", levels: ["roof"], keys: ["1,1"] });
+    await Promise.all([M.onRegionCreated(second), M.onRegionCreated(area(scene, { name: "Third", levels: ["base"], keys: ["2,2"] }))]);
+    assert.deepEqual(M.footprintsOf(scene).map((each) => each.name).sort(), ["First", "Second", "Third"]);
+    // Moved downstairs and over: its new floor and squares together.
+    second.levels = new Set(["base"]);
+    second.cover = ["2,1"];
+    await M.onAreaMoved(second, { levels: ["base"], shapes: [] });
+    const moved = M.footprintsOf(scene).find((each) => each.name === "Second");
+    assert.deepEqual([moved.level, moved.keys], ["base", ["2,1"]]);
+    // On two floors at once: nobody can say which, so it's dropped.
+    second.levels = new Set(["base", "roof"]);
+    await M.onAreaMoved(second, { levels: ["base", "roof"] });
+    assert.ok(!M.footprintsOf(scene).some((each) => each.name === "Second"));
+});
+
+test("Hurricane's look after the environment module lets go (review m4 spec 4): both orders end on the scene's own look", { skip }, async () => {
+    const { scene } = world();
+    const { S } = await loadPaint();
+    const ENV = M.env.ENVIRONMENT_ID;
+    CONFIG.weatherEffects = { fog: {}, rainStorm: {}, snow: {} };
+    scene.weather = "fog";
+    scene.update = async (change) => {
+        for (const [key, value] of Object.entries(change)) {
+            if (key.includes("-=")) delete scene.flags[MOD]?.[key.split("-=")[1]];
+            else setPath(scene, key, structuredClone(value));
+        }
+    };
+    const environment = { show: async (look) => { scene.flags[ENV] = { visuals: { shown: look, before: scene.weather } }; scene.weather = look; }, release: async () => { const { before } = scene.flags[ENV].visuals; if (scene.weather === scene.flags[ENV].visuals.shown) scene.weather = before; scene.flags[ENV] = { visuals: { shown: null, before: null } }; await S.syncStormLook(scene); } };
+    await S.setStorm(scene, { key: "hurricane", count: 2 });
+    assert.equal(scene.weather, "rainStorm");
+    await environment.show("snow");
+    await S.setStorm(scene, null);
+    await environment.release();
+    assert.equal(scene.weather, "fog", "the hurricane ended under the snow: fog comes back, not its rain");
+    assert.equal(scene.flags[MOD]?.look, undefined);
+    // The other way round: snow first, the hurricane under it, the snow stops, then the hurricane.
+    await environment.show("snow");
+    await S.setStorm(scene, { key: "hurricane", count: 2 });
+    assert.equal(scene.weather, "snow");
+    await environment.release();
+    assert.equal(scene.weather, "rainStorm");
+    await S.setStorm(scene, null);
+    assert.equal(scene.weather, "fog");
+});
+
+test("Lightning doesn't pass a wall (wall fix): adjacent water across a closed wall doesn't conduct; round it does, at the detour's cost", { skip }, async () => {
+    const { surfacePlans } = await import("../src/reactions.js");
+    const water = { material: "water", squares: ["0,0", "1,0", "0,1", "1,1"] };
+    const creatures = [{ id: "far", squares: ["1,0"] }];
+    const wall = (a, b) => [a, b].sort().join("|") === "0,0|1,0";
+    const hit = (blocked, reach) => surfacePlans({ elements: [{ element: "electricity", amount: 20 }], contact: ["0,0"], surfaces: [water], creatures, settings: { conductReach: reach }, blocked }).flatMap((plan) => plan.targets);
+    assert.deepEqual(hit(null, 30), ["far"]);
+    assert.deepEqual(hit(wall, 30), ["far"], "round the end of the wall: 0,0 → 0,1 → 1,0 is 12.5 ft");
+    assert.deepEqual(hit(wall, 10), [], "too far round");
+    const sealed = (a, b) => wall(a, b) || [a, b].sort().join("|") === "0,1|1,0" || [a, b].sort().join("|") === "0,0|1,1" || [a, b].sort().join("|") === "0,1|1,1";
+    assert.deepEqual(hit(sealed, 30), [], "walled off");
 });

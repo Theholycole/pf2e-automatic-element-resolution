@@ -3,13 +3,13 @@
 import { MODULE_ID, isActiveGM, isLimnedItem, limnedOf, paintSquares, registerSettings, surfacesOf } from "./foundry.js";
 import { applyCard, bindCard, bindEscape, bindThaw, hushDamage, onCardRequest, onRollMessage, onThawRequest, postPlan, releaseFromIce } from "./cards.js";
 import { onApplyDamage, onAreaMoved, onCombatUpdate, onDamageMessage, onItemUsed, onRegionCreated } from "./triggers.js";
-import { openPaint } from "./paint.js";
+import { openPaint, refreshFootprints } from "./paint.js";
 import { installNeutralFields, syncSceneField } from "./fields.js";
 import { migrateSurfaces, onSurfaceDeleted, regionEvent } from "./terrain.js";
 import { healingGroundTurn, onTokenMoved, onTurnChange } from "./carry.js";
 import { ENVIRONMENT_ID, forgetSky, syncRain } from "./environment.js";
 import { onObjectHurt } from "./objects.js";
-import { stormTurn } from "./storms.js";
+import { stormTurn, syncStormLook } from "./storms.js";
 import { installHover } from "./hover.js";
 import { bindAim } from "./aim.js";
 
@@ -52,6 +52,14 @@ for (const hook of ["createRegion", "updateRegion", "deleteRegion"]) Hooks.on(ho
 for (const hook of ["createRegionBehavior", "updateRegionBehavior", "deleteRegionBehavior"]) Hooks.on(hook, (behavior) => behavior.type === "suppressWeather" && reshelter(behavior.parent?.parent));
 Hooks.on("updateScene", (scene, change) => ["width", "height", "grid", "padding", "levels"].some((key) => key in (change ?? {})) && forgetSky(scene));
 Hooks.on("canvasReady", () => forgetSky());
+// (The Elements window's spell-area list, kept current while it's open.)
+Hooks.on("updateScene", (scene, change) => scene === canvas?.scene && foundry.utils.hasProperty(change ?? {}, `flags.${MODULE_ID}`) && Object.keys(change.flags[MODULE_ID]).some((key) => key.endsWith("footprints")) && refreshFootprints());
+// (When the environment module lets go of the scene's look, a storm's look is brought in step again: shown if it's still on, the scene's own
+// look given back if it ended meanwhile.)
+Hooks.on("updateScene", safely(async (scene, change) => {
+    const visuals = change?.flags?.[ENVIRONMENT_ID]?.visuals;
+    if (isActiveGM() && visuals && "shown" in visuals && !visuals.shown) await syncStormLook(scene);
+}));
 Hooks.on("preCreateChatMessage", (message) => { try { hushDamage(message); } catch (error) { console.error(`${MODULE_ID} |`, error); } });
 Hooks.on("createRegion", safely(onRegionCreated));
 Hooks.on("updateRegion", safely(onAreaMoved));

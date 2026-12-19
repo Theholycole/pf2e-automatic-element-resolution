@@ -12,7 +12,7 @@ import { burstObject, objectOfActor, objectsIn } from "./objects.js";
 import { advanceFields } from "./fields.js";
 import { stormRound, stormFireLasts } from "./storms.js";
 import { onOilPainted } from "./terrain.js";
-import { paintSquares } from "./foundry.js";
+import { paintSquares, wallTest } from "./foundry.js";
 import { burstSquares, onTop, squareKey } from "../src/surfaces.js";
 import { goesOff, setOff } from "../src/objects.js";
 import { creaturePlans, elementsFrom, leavePlan, surfacePlans } from "../src/reactions.js";
@@ -54,7 +54,7 @@ async function react({ scene, token, elements, actor, item, key, creatureOnly = 
     const creature = creatureOf(token);
     const dc = dcFrom(actor, item) ?? sceneDC(scene);
     const level = levelOf(scene, token);
-    if (!creatureOnly) await postOnce(surfacePlans({ source: sourceOf(actor), elements, contact: (creature.elevation ?? 0) > 0 ? [] : creature.squares, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), direct, dc, hazardFormula: hazardFormula(scene), settings: ruleSettings() }), scene, key, level);
+    if (!creatureOnly) await postOnce(surfacePlans({ source: sourceOf(actor), elements, contact: (creature.elevation ?? 0) > 0 ? [] : creature.squares, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), direct, dc, hazardFormula: hazardFormula(scene), settings: ruleSettings(), blocked: wallTest(scene, level) }), scene, key, level);
     await postOnce(creaturePlans({ elements, creature, dc }), scene, `${key}:${token.id}`, level);
     // (It may already be on a card from an earlier target of the same roll.)
     for (const message of recentCards()) if (cardOf(message).from === key && cardOf(message).conducted) await dropTarget(message, token.id);
@@ -95,14 +95,41 @@ function areaSquares(region, level) {
 // The last spell areas placed on a scene, for the Elements window to use again: [{ id, name, level, keys, at }], newest first. A moved area's
 // squares follow it. (A footprint is only squares: using one paints, and never bursts an object again.)
 export const footprintsOf = (scene) => scene?.flags?.[MODULE_ID]?.footprints ?? [];
-async function keepFootprint(scene, entry) {
-    const others = footprintsOf(scene).filter((each) => each.id !== entry.id);
-    await scene.setFlag(MODULE_ID, "footprints", [entry, ...others].slice(0, 8));
+// (One change at a time per scene, each reading the list as it is then, so two areas placed together are both kept.)
+const footprintRuns = new Map();
+function editFootprints(scene, edit) {
+    const run = (footprintRuns.get(scene.id) ?? Promise.resolve()).then(async () => {
+        const list = footprintsOf(scene);
+        const next = edit(list);
+        if (next !== list) await scene.setFlag(MODULE_ID, "footprints", next.slice(0, 8));
+    });
+    footprintRuns.set(scene.id, run.catch((error) => console.error(`${MODULE_ID} | spell areas:`, error)));
+    return run;
 }
+const keepFootprint = (scene, entry) => editFootprints(scene, (list) => [entry, ...list.filter((each) => each.id !== entry.id)]);
+const dropFootprint = (scene, id) => editFootprints(scene, (list) => (list.some((each) => each.id === id) ? list.filter((each) => each.id !== id) : list));
+
+// The floor a spell area is on: the one it names if exactly one; none named, the one it was placed on (the caster's); more than one, or a floor
+// that's gone, and nobody can say (undefined). (Its stored levels: Foundry 14's prepared ones can lag in an update hook.)
+function areaLevel(region, fallback) {
+    const scene = region.parent;
+    if (!hasLevels(scene)) return null;
+    const own = [...(region._source?.levels ?? region.levels ?? [])].filter((id) => scene.levels.has(id));
+    const named = [...(region._source?.levels ?? region.levels ?? [])];
+    if (own.length === 1) return own[0];
+    if (!named.length && fallback && scene.levels.has(fallback)) return fallback;
+    return undefined;
+}
+// A placed area moved, or moved to another floor: its squares worked out again on the floor it's on now, or it's dropped if that can't be said.
 export async function onAreaMoved(region, change) {
-    if (!game.users.activeGM?.isSelf || !region.flags?.pf2e?.areaShape || !("shapes" in (change ?? {}))) return;
-    const held = footprintsOf(region.parent).find((each) => each.id === region.id);
-    if (held) await keepFootprint(region.parent, { ...held, keys: areaSquares(region, held.level), at: Date.now() });
+    if (!game.users.activeGM?.isSelf || !region.flags?.pf2e?.areaShape || !("shapes" in (change ?? {}) || "levels" in (change ?? {}))) return;
+    const scene = region.parent;
+    const held = footprintsOf(scene).find((each) => each.id === region.id);
+    if (!held) return;
+    const level = areaLevel(region, held.level);
+    if (level === undefined) return dropFootprint(scene, region.id);
+    const keys = areaSquares(region, level);
+    return keys.length ? keepFootprint(scene, { ...held, level, keys, at: Date.now() }) : dropFootprint(scene, region.id);
 }
 
 export async function onRegionCreated(region) {
@@ -134,7 +161,7 @@ export async function onRegionCreated(region) {
     const all = elementsFrom({ traits });
     if (!all.length) return;
     const dc = dcFrom(item?.actor, item) ?? sceneDC(scene);
-    await postOnce(surfacePlans({ source: sourceOf(item?.actor), elements: all, contact, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), dc, hazardFormula: hazardFormula(scene), settings: ruleSettings() }), scene, region.id, level);
+    await postOnce(surfacePlans({ source: sourceOf(item?.actor), elements: all, contact, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), dc, hazardFormula: hazardFormula(scene), settings: ruleSettings(), blocked: wallTest(scene, level) }), scene, region.id, level);
     // (Only on the area's floor, and only on the GM's Apply: the player may still move the area.)
     for (const { token, object } of objectsIn(scene, contact, level)) if (setOff(object, all)) await burstObject(token, object, { confirm: true });
     if (game.settings.get(MODULE_ID, "offerSurfaces")) {
@@ -164,7 +191,7 @@ export const canvasSquare = (clientX, clientY) => {
 export async function reactAtSquare(message, scene, key) {
     // (The GM aims at what they see: the floor in view.)
     const level = levelOf(scene);
-    const plans = surfacePlans({ source: sourceOf(message.actor), elements: messageElements(message), contact: [key], surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), dc: dcFrom(message.actor, message.item) ?? sceneDC(scene), hazardFormula: hazardFormula(scene), settings: ruleSettings() });
+    const plans = surfacePlans({ source: sourceOf(message.actor), elements: messageElements(message), contact: [key], surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), dc: dcFrom(message.actor, message.item) ?? sceneDC(scene), hazardFormula: hazardFormula(scene), settings: ruleSettings(), blocked: wallTest(scene, level) });
     await postOnce(plans, scene, `${message.id}:aim:${key}`, level);
     return plans.length > 0;
 }
@@ -199,7 +226,7 @@ export async function onItemUsed(message) {
     const creature = creatureOf(token);
     const contact = burstSquares(creature.squares, use.feet ?? 10);
     if (use.harvest) {
-        await postOnce(surfacePlans({ elements: [{ element: "wood", amount: 0 }], contact, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), direct: [token.id], dc: dcFrom(item.actor, item) ?? sceneDC(scene), hazardFormula: hazardFormula(scene), settings: ruleSettings() }).filter((plan) => plan.key === "harvest"), scene, message.id, level);
+        await postOnce(surfacePlans({ elements: [{ element: "wood", amount: 0 }], contact, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), direct: [token.id], dc: dcFrom(item.actor, item) ?? sceneDC(scene), hazardFormula: hazardFormula(scene), settings: ruleSettings(), blocked: wallTest(scene, level) }).filter((plan) => plan.key === "harvest"), scene, message.id, level);
         return;
     }
     const plan = leavePlan(item.name, use.element, contact, surfacesOf(scene, level));

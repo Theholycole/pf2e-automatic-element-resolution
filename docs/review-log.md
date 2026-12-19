@@ -87,3 +87,23 @@ Changes made from reviews, what each one taught, and the test that keeps it fixe
 **Rain Wet after quick moves.** syncRain runs one at a time per scene. A call while one is running asks for one more run afterwards, which reads the state as it is then, so the last place a creature moved to decides. Only rain-owned Wet is added or removed.
 - *Lesson:* a refresh triggered by events must coalesce into "one more run on the latest state", never run alongside an older one.
 - *Test:* "rain Wet after quick moves…" covers a slow add then moving down, a slow remove then moving up, and Wet from a potion kept.
+
+## Milestone 5 (Astra's m4 review: 4 standards, 5 spec; plus the wall fix)
+
+- **Undo works square by square.** It records what the stroke's own squares held on its floor (surfaces, ages, lasting, environment cover) before and after. Undo restores only those squares, and refuses if they no longer match what the stroke left. A stroke that changes nothing leaves no Undo entry.
+  - *Lesson:* undo by diffing your own footprint, never by rewinding whole documents another writer shares.
+  - *Tests:* "Undo (review m4 S1)…".
+- **Spell areas.** When an area moves or changes floor, its floor and squares are recomputed together. An area on several floors, or on a floor that's gone, is dropped. Footprint writes are queued per scene and read the latest list.
+  - *Lesson:* every read-modify-write of a shared flag goes through one queue.
+  - *Tests:* "Spell areas (review m4 S2, S3)…".
+- **A stroke keeps the brush it began with.** Options are captured at pointer-down (or at the call), and strokes and Undo run one at a time.
+  - *Test:* "A stroke keeps the brush…".
+- **Erase this surface cuts only that material's environment terrain.**
+  - *Test:* "Erase this surface only takes…".
+- **Ignite fuel uses exposed solids.** Stone or metal furniture shelters a floor, steam counts as wet, and a cloud in the top slot is skipped with its name.
+  - *Rules test:* "Ignite fuel respects cover".
+- **Hurricane look.** When the environment module releases its look, syncStormLook runs again.
+  - *Test:* both orders. That test drives syncStormLook itself, so the hook is covered by a live check.
+- **Saved spell areas.** The list shows name, floor, size and time, and updates while the window is open. Picking an area previews it, with changed squares bright and skipped squares grey. Use asks for confirmation first.
+- **Walls stop lightning.** `bodyFrom(…, blocked)`, used only for conduct rows. `wallTest(scene, level)` checks the struck floor's Level, and a diagonal step is blocked by its own line or by an L-shaped wall. Off the viewed scene it returns null (no blocking).
+  - *Test:* "Lightning doesn't pass a wall…".

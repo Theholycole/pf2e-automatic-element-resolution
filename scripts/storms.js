@@ -1,7 +1,7 @@
 // Elemental weather (src/storms.js), on the active GM's client: each new round, marked squares from last round get hit, and new ones are marked. The
 // GM chooses it in the Elements window; the environment module's thunderstorm brings lightning by itself.
 
-import { MODULE_ID, creatureOf, creaturesOf, hazardFormula, isActiveGM, isCreatureActor, levelOf, paintSquares, partyLevel, regionLevelData, ruleSettings, strikeFormula, surfaceDC, surfacesOf, topLevelOf } from "./foundry.js";
+import { MODULE_ID, creatureOf, creaturesOf, hazardFormula, isActiveGM, isCreatureActor, levelOf, paintSquares, partyLevel, regionLevelData, ruleSettings, strikeFormula, surfaceDC, surfacesOf, topLevelOf, wallTest } from "./foundry.js";
 import { postPlan } from "./cards.js";
 import { groundWeather, skySquares } from "./environment.js";
 import { sceneFieldOf, setSceneField } from "./fields.js";
@@ -48,7 +48,7 @@ async function strike(scene, region) {
     const hit = strikePlan(storm, centre, creatures, { dc, amount });
     await postPlan(hit, scene, { level });
     // (It reaches the ground too: lightning through a puddle, fire on oil.)
-    for (const plan of surfacePlans({ elements: [{ element: storm.element, amount }], contact: burstSquares([centre], strikeFeet(storm)), surfaces: surfacesOf(scene, level), creatures, direct: hit.targets, dc, hazardFormula: hazardFormula(scene), settings: ruleSettings() })) await postPlan(plan, scene, { level });
+    for (const plan of surfacePlans({ elements: [{ element: storm.element, amount }], contact: burstSquares([centre], strikeFeet(storm)), surfaces: surfacesOf(scene, level), creatures, direct: hit.targets, dc, hazardFormula: hazardFormula(scene), settings: ruleSettings(), blocked: wallTest(scene, level) })) await postPlan(plan, scene, { level });
 }
 
 async function mark(scene, key, centre, round) {

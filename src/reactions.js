@@ -157,9 +157,9 @@ const titled = (template, words) => template.replace(/\{(\w+)\}/g, (_, key) => w
 
 // What each surface reaction does to a body, for the element on these squares: plans for the card.
 // event: { elements, contact: [square keys], surfaces: [{ id, material, squares }], creatures: [{ id, squares, elevation, metalArmor }],
-// direct: [creature ids already hit by the effect], dc, hazardFormula, settings }
+// direct: [creature ids already hit by the effect], dc, hazardFormula, settings, blocked: (a, b) => a wall stands between neighbouring squares }
 export function surfacePlans(event) {
-    const { elements = [], contact = [], surfaces: layers = [], creatures = [], direct = [], dc = null, hazardFormula = null, settings = {}, local = false, source = null } = event;
+    const { elements = [], contact = [], surfaces: layers = [], creatures = [], direct = [], dc = null, hazardFormula = null, settings = {}, local = false, source = null, blocked = null } = event;
     const surfaces = exposedSurfaces(layers);
     // One secondary hit per creature even across multiple struck conductors.
     const conducted = new Set();
@@ -171,7 +171,8 @@ export function surfacePlans(event) {
             for (const material of reaction.surfaces) {
                 const squares = surfaces.filter((surface) => surface.material === material && (reaction.conduct || !surface.fixed)).flatMap((surface) => surface.squares);
                 const reach = reaction.conduct ? conductReach : Infinity;
-                const body = bodyFrom(contact, squares, reach);
+                // (Lightning doesn't pass a wall: blocked, from the Foundry side, says where one stands between two squares.)
+                const body = bodyFrom(contact, squares, reach, reaction.conduct ? blocked : null);
                 if (!body.size) continue;
                 // (Only the squares touched, except what spreads: lightning through a body, as far as it reaches, and lit oil or an exploding cloud, all at
                 // once. A cloud also moves as one.)

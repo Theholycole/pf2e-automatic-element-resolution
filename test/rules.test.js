@@ -784,3 +784,20 @@ test("the brush (findings 10–12): a 20-foot burst covers PF2e's squares; Ignit
     assert.deepEqual(dousePlan(["6,0", "7,0"], surfaces), { keys: ["7,0"], skipped: ["6,0"] });
     assert.deepEqual(stackAt("2,0", surfaces), ["Stone or brick floor", "Wood furniture", "Oil"]);
 });
+
+test("Ignite fuel respects cover (review m4): stone or metal furniture shelters a wood floor; steam is wet; a cloud in the top slot is skipped", () => {
+    const surfaces = [
+        { material: "woodfloor", squares: ["0,0", "1,0", "2,0", "3,0", "4,0"] },
+        { material: "stonefurniture", squares: ["0,0"] },
+        { material: "metalfurniture", squares: ["1,0"] },
+        { material: "steam", squares: ["2,0"] },
+        { material: "toxic", squares: ["3,0"] }
+    ];
+    const { lights, skipped, why } = ignitePlan(["0,0", "1,0", "2,0", "3,0", "4,0"], surfaces);
+    assert.deepEqual(lights.map((group) => [group.from, group.keys]), [[null, ["4,0"]]]);
+    assert.deepEqual(skipped, ["0,0", "1,0", "2,0", "3,0"]);
+    assert.match(why["0,0"], /^under stone/i);
+    assert.match(why["1,0"], /^under metal/i);
+    assert.equal(why["2,0"], "Steam");
+    assert.match(why["3,0"], /in the way$/);
+});

@@ -164,7 +164,7 @@ export async function paintSquares(scene, keys, material, { lasting = false, lev
     const layer = material ? layerOf(material) : null;
     const goes = (other) => other === from || (material ? layerOf(other) === layer : !from);
     // (The environment module's terrain is on the top layer.)
-    if (material ? layer === "top" : !from || layerOf(from) === "top") await cutEnvironment(scene, painted, level);
+    if (material ? layer === "top" : !from || layerOf(from) === "top") await cutEnvironment(scene, painted, level, material ? null : from);
     for (const surface of ownSurfaces(scene, level)) {
         if (surface.material === material && (!level || surface.level === level)) continue;
         if (!goes(surface.material)) continue;
@@ -176,6 +176,68 @@ export async function paintSquares(scene, keys, material, { lasting = false, lev
     const ages = { ...Object.fromEntries(Object.entries(here?.ages ?? {}).filter(([key]) => !painted.has(key))), ...(kept ?? {}) };
     const stays = (here?.lasting ?? []).filter((key) => !painted.has(key));
     await writeSquares(scene, material, [...(here?.squares ?? []), ...keys], { ages, lasting: lasting ? [...stays, ...keys] : stays }, level);
+}
+
+// Where a wall stands between two neighbouring squares on a floor, for lightning through water and metal: (a, b) => true if blocked, or null
+// when there's nothing to test. Walls can only be read on the scene in view; Foundry tests the floor in view unless told, so the floor is passed.
+// A diagonal step is blocked if its own line is, or if both ways round the corner are (an L of wall).
+export function wallTest(scene, level = null) {
+    if (globalThis.canvas?.scene !== scene || !(scene.walls?.size > 0)) return null;
+    const backend = CONFIG.Canvas?.polygonBackends?.move;
+    if (!backend?.testCollision) return null;
+    const size = scene.grid.size;
+    const levelDoc = level ? scene.levels?.get?.(level) ?? null : null;
+    const middle = (key) => {
+        const [column, row] = squareOf(key);
+        return { x: (column + 0.5) * size, y: (row + 0.5) * size };
+    };
+    const held = new Map();
+    const line = (a, b) => {
+        const id = a < b ? `${a}|${b}` : `${b}|${a}`;
+        if (!held.has(id)) held.set(id, Boolean(backend.testCollision(middle(a), middle(b), { type: "move", mode: "any", ...(levelDoc ? { level: levelDoc } : {}) })));
+        return held.get(id);
+    };
+    return (a, b) => {
+        const [ac, ar] = squareOf(a), [bc, br] = squareOf(b);
+        if (ac === bc || ar === br) return line(a, b);
+        if (line(a, b)) return true;
+        const one = squareKey(bc, ar), two = squareKey(ac, br);
+        return (line(a, one) || line(one, b)) && (line(a, two) || line(two, b));
+    };
+}
+
+// One floor's own surfaces on some squares, for Undo: { key: [{ material, age, lasting }] } in a fixed order.
+export function cellsOf(scene, level, keys) {
+    const surfaces = ownSurfaces(scene, level);
+    return Object.fromEntries([...keys].sort().map((key) => [key, surfaces.filter((surface) => surface.squares.includes(key)).map((surface) => ({ material: surface.material, age: surface.ages[key] ?? 0, lasting: surface.lasting.includes(key) })).sort((a, b) => a.material.localeCompare(b.material))]));
+}
+
+// Undo: these squares on this floor put back exactly as cells says, every other square left as it is. (A shared region is split for this floor
+// first, as paintSquares does.)
+export async function writeCells(scene, level, keys, cells) {
+    const set = new Set(keys);
+    const wanted = new Map();
+    for (const key of set) {
+        for (const { material, age, lasting } of cells[key] ?? []) {
+            if (!wanted.has(material)) wanted.set(material, { squares: [], ages: {}, lasting: [] });
+            const entry = wanted.get(material);
+            entry.squares.push(key);
+            if (age) entry.ages[key] = age;
+            if (lasting) entry.lasting.push(key);
+        }
+    }
+    for (const surface of ownSurfaces(scene, level)) {
+        if (!surface.squares.some((key) => set.has(key))) continue;
+        if (wanted.has(surface.material) && (!level || surface.level === level)) continue;
+        await writeSquares(scene, surface.material, surface.squares.filter((key) => !set.has(key)), surface, level, await splitShared(scene, scene.regions.get(surface.id), level));
+    }
+    for (const [material, entry] of wanted) {
+        const here = ownSurfaces(scene, level).find((surface) => surface.material === material && (!level || surface.level === level));
+        const squares = [...(here?.squares ?? []).filter((key) => !set.has(key)), ...entry.squares];
+        const ages = { ...Object.fromEntries(Object.entries(here?.ages ?? {}).filter(([key]) => !set.has(key))), ...entry.ages };
+        const lasting = [...(here?.lasting ?? []).filter((key) => !set.has(key)), ...entry.lasting];
+        await writeSquares(scene, material, squares, { ages, lasting }, level);
+    }
 }
 
 // Those a move or a paint has just covered in oil pick up a stack.

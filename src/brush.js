@@ -22,8 +22,9 @@ export function circleSquares(column, row, feet, distance = 5) {
 const WET = new Set(["water", "ice", "snow", "mud", "sewage", "acid", "steam"]);
 
 // Ignite fuel only: { lights: [{ keys, from }], skipped: [keys], why: { key: reason } }. A square burns if fuel is exposed there: plants or oil on top
-// (they burn away), else a wood table or a wood floor with nothing over it (fire on it; they stay until it burns out). Something wet on top, or no
-// fuel, and it's skipped. Squares already burning are left as they are. surfaces: the floor's, as the rules see them.
+// (they burn away), else a wood table with nothing on it, or a wood floor with nothing at all over it (fire on it; they stay until it burns out). A
+// stone or metal table shelters the floor under it. Something wet on top (steam too), a cloud in the top slot (fire would replace it), or no
+// fuel, and it's skipped, with the reason. Squares already burning are left as they are. surfaces: the floor's, as the rules see them.
 export function ignitePlan(keys, surfaces) {
     const at = (key) => surfaces.filter((surface) => surface.squares.includes(key));
     const groups = new Map();
@@ -34,23 +35,30 @@ export function ignitePlan(keys, surfaces) {
         if (!groups.has(id)) groups.set(id, { keys: [], from });
         groups.get(id).keys.push(key);
     };
+    const skip = (key, reason) => {
+        skipped.push(key);
+        why[key] = reason;
+    };
+    const label = (surface) => SURFACES[surface.material]?.label ?? surface.material;
     for (const key of keys) {
         const here = at(key);
-        const top = here.filter((surface) => layerOf(surface.material) === "top" && !SURFACES[surface.material]?.cloud);
+        const top = here.filter((surface) => layerOf(surface.material) === "top");
         if (top.some((surface) => surface.material === "burning")) continue;
         const wet = top.find((surface) => WET.has(surface.material));
-        const fuel = top.find((surface) => SURFACES[surface.material]?.flammable);
-        const table = here.find((surface) => layerOf(surface.material) === "furniture" && SURFACES[surface.material]?.flammable);
-        const floor = here.find((surface) => layerOf(surface.material) === "floor" && SURFACES[surface.material]?.flammable);
-        if (wet) {
-            skipped.push(key);
-            why[key] = SURFACES[wet.material].label;
-        } else if (fuel && !fuel.fixed) add(fuel.material, key);
-        else if (!top.length && (table || floor)) add(null, key);
-        else {
-            skipped.push(key);
-            why[key] = "no fuel";
-        }
+        const cloud = top.find((surface) => SURFACES[surface.material]?.cloud);
+        const solidTop = top.filter((surface) => !SURFACES[surface.material]?.cloud);
+        const fuel = solidTop.find((surface) => SURFACES[surface.material]?.flammable && !surface.fixed);
+        const furniture = here.find((surface) => layerOf(surface.material) === "furniture");
+        const floor = here.find((surface) => layerOf(surface.material) === "floor");
+        if (wet) skip(key, label(wet));
+        else if (cloud) skip(key, `${label(cloud)} in the way`);
+        else if (fuel) add(fuel.material, key);
+        else if (solidTop.length) skip(key, solidTop.some((surface) => SURFACES[surface.material]?.flammable) ? "no fuel" : `under ${label(solidTop[0]).toLowerCase()}`);
+        else if (furniture) {
+            if (SURFACES[furniture.material]?.flammable) add(null, key);
+            else skip(key, `under ${label(furniture).toLowerCase()}`);
+        } else if (floor && SURFACES[floor.material]?.flammable) add(null, key);
+        else skip(key, "no fuel");
     }
     return { lights: [...groups.values()], skipped, why };
 }

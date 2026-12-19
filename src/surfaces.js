@@ -134,8 +134,8 @@ export const nextTo = (squares, others) => squares.some((key) => {
 const NEIGHBOURS = [[1, 0, 5], [-1, 0, 5], [0, 1, 5], [0, -1, 5], [1, 1, 7.5], [1, -1, 7.5], [-1, 1, 7.5], [-1, -1, 7.5]];
 
 // The squares joined to these ones, through squares in the set, and how far each is. reach (feet): no farther (diagonals count 7.5,
-// PF2e's alternating 5 and 10 on average).
-export function bodyFrom(starts, squares, reach = Infinity) {
+// PF2e's alternating 5 and 10 on average). blocked(a, b): true where a wall stands between two neighbouring squares (none by default).
+export function bodyFrom(starts, squares, reach = Infinity, blocked = null) {
     const inside = new Set(squares);
     const distance = new Map();
     const open = [...starts].filter((key) => inside.has(key)).map((key) => [key, 0]);
@@ -147,7 +147,7 @@ export function bodyFrom(starts, squares, reach = Infinity) {
         const [column, row] = squareOf(key);
         for (const [dx, dy, cost] of NEIGHBOURS) {
             const next = squareKey(column + dx, row + dy);
-            if (inside.has(next) && !distance.has(next) && feet + cost <= reach) open.push([next, feet + cost]);
+            if (inside.has(next) && !distance.has(next) && feet + cost <= reach && !blocked?.(key, next)) open.push([next, feet + cost]);
         }
     }
     return distance;

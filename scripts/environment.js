@@ -30,6 +30,30 @@ function squaresOfRegion(region) {
 // The environment module's terrain regions (for Undo: a hole cut in one is put back).
 export const environmentRegions = (scene) => [...(scene?.regions ?? [])].filter((region) => environmentMaterial(terrainOf(region)));
 
+// For Undo: which of these squares each of its terrain regions on this floor covers ({ region id: [keys] }), and a hole cut there taken out again.
+export function environmentCover(scene, keys, level = null) {
+    const size = scene.grid.size;
+    const cover = {};
+    for (const region of environmentRegions(scene)) {
+        if (!inLevel(region, level)) continue;
+        const elevation = Number.isFinite(region.elevation?.bottom) ? region.elevation.bottom : 0;
+        cover[region.id] = [...keys].filter((key) => {
+            const [column, row] = squareOf(key);
+            return region.testPoint({ x: (column + 0.5) * size, y: (row + 0.5) * size, elevation });
+        }).sort();
+    }
+    return cover;
+}
+export async function uncutEnvironment(scene, regionId, keys) {
+    const region = scene.regions.get(regionId);
+    if (!region || !keys.length) return;
+    const size = scene.grid.size;
+    const at = new Set(keys);
+    const shapes = region.shapes.map((shape) => shape.toObject?.() ?? { ...shape });
+    const kept = shapes.filter((shape) => !(shape.hole && shape.type === "rectangle" && at.has(squareKey(Math.floor(shape.x / size), Math.floor(shape.y / size)))));
+    if (kept.length !== shapes.length) await region.update({ shapes: kept });
+}
+
 // Its terrain as surfaces, without the squares painted over. They don't age; those that can change are lasting until something does it.
 export function environmentSurfaces(scene, painted = new Set(), level = null) {
     const surfaces = [];
@@ -43,12 +67,13 @@ export function environmentSurfaces(scene, painted = new Set(), level = null) {
 }
 
 // Squares that became something else: a hole in each of its regions there (fixed ground stays under what's painted on it).
-export async function cutEnvironment(scene, keys, level = null) {
+// only: just the terrain of this material (Erase this surface: erasing oil leaves the environment's ice).
+export async function cutEnvironment(scene, keys, level = null, only = null) {
     if (!keys.size) return;
     const size = scene.grid.size;
     for (const region of scene.regions) {
         const entry = environmentMaterial(terrainOf(region));
-        if (!entry || entry.fixed || !inLevel(region, level)) continue;
+        if (!entry || entry.fixed || !inLevel(region, level) || (only && entry.material !== only)) continue;
         // (Terrain in no level shows on every floor: a hole cut for one floor would cut them all. What's painted already covers it there.)
         if (level && hasLevels(scene) && !region.levels?.size) continue;
         const inside = squaresOfRegion(region).filter((key) => keys.has(key));
