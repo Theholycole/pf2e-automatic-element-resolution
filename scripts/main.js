@@ -11,6 +11,7 @@ import { ENVIRONMENT_ID, forgetSky, syncRain } from "./environment.js";
 import { onObjectHurt } from "./objects.js";
 import { stormTurn, syncStormLook } from "./storms.js";
 import { installHover } from "./hover.js";
+import { floorsShown, installFloors, redrawSoon, toggleFloors } from "./floors.js";
 import { bindAim } from "./aim.js";
 import { bindTreatAs } from "./treat.js";
 
@@ -20,6 +21,12 @@ Hooks.once("init", () => {
     registerSettings();
     CONFIG.pf2eElementResolution = { regionEvent };
     installHover();
+    installFloors();
+});
+Hooks.on("pf2eElementsFloors", () => {
+    redrawSoon();
+    const tool = ui.controls?.controls?.tokens?.tools?.floors;
+    if (tool && tool.active !== game.settings.get(MODULE_ID, "showFloors")) ui.controls.render({ reset: true });
 });
 
 Hooks.once("setup", () => installNeutralFields());
@@ -113,6 +120,8 @@ Hooks.on("getSceneControlButtons", (controls) => {
     const regions = controls.tokens ?? controls.token ?? (Array.isArray(controls) ? controls.find((control) => control.name === "token") : null);
     if (!regions) return;
     const tool = { name: "elements", title: "Elements", icon: "fa-solid fa-droplet", button: true, visible: true, order: 100, onChange: () => openPaint() };
-    if (Array.isArray(regions.tools)) regions.tools.push(tool);
-    else regions.tools.elements = tool;
+    // (Each GM's own: it hides or shows floors on their screen only.)
+    const floors = { name: "floors", title: "Floors (only you see them)", icon: "fa-solid fa-layer-group", toggle: true, active: game.settings.get(MODULE_ID, "showFloors"), visible: true, order: 101, onChange: (event, active) => toggleFloors(active) };
+    if (Array.isArray(regions.tools)) regions.tools.push(tool, floors);
+    else Object.assign(regions.tools, { elements: tool, floors });
 });

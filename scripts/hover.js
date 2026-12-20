@@ -6,6 +6,7 @@ import { fieldOf } from "./terrain.js";
 import { sceneFieldOf } from "./fields.js";
 import { fieldEffect } from "../src/fields.js";
 import { surfaceInfo } from "../src/hover.js";
+import { floorsShown, isFloor } from "./floors.js";
 
 const DELAY = 250;
 const GAP = 16;
@@ -29,6 +30,8 @@ function buildSquares(scene, level) {
     for (const surface of surfacesOf(scene, level)) {
         const region = scene.regions.get(surface.id);
         if (!game.user.isGM && region?.visibility !== CONST.REGION_VISIBILITY.ALWAYS) continue;
+        // (Floors: never a player's, and a GM's only while they show.)
+        if (isFloor(surface.material) && !floorsShown()) continue;
         const info = surfaceInfo(surface.material, { fixed: surface.fixed });
         for (const key of surface.squares) add(key, info);
     }
@@ -97,7 +100,7 @@ const forget = () => {
 };
 
 export function installHover() {
-    for (const hook of ["createRegion", "updateRegion", "deleteRegion", "updateScene", "canvasTearDown"]) Hooks.on(hook, forget);
+    for (const hook of ["createRegion", "updateRegion", "deleteRegion", "updateScene", "canvasTearDown", "pf2eElementsFloors"]) Hooks.on(hook, forget);
     Hooks.on("canvasReady", () => {
         forget();
         const view = canvas.app.view;

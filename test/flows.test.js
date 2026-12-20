@@ -721,6 +721,21 @@ test("Erase this surface only takes its own material off the environment's terra
     P.setMode("paint");
 });
 
+test("A floor under the environment's terrain (floors review): grass floor painted under its ice keeps the ice whole on top, and Ignite leaves the covered grass alone", { skip }, async () => {
+    const { scene } = world();
+    const { P } = await loadPaint();
+    makeRegion(scene, { name: "Ice", levels: ["base"], shapes: [{ type: "rectangle", x: 100, y: 100, width: 200, height: 100 }], flags: { [M.env.ENVIRONMENT_ID]: { terrain: { key: "ice" } } } });
+    P.setMode("paint");
+    P.pick("grassfloor");
+    await P.applyBrush(["1,1", "3,1"], { level: "base" });
+    assert.deepEqual(squaresOf(scene, "base", "ice"), ["1,1", "2,1"], "the ice still covers both squares");
+    assert.deepEqual(squaresOf(scene, "base", "grassfloor"), ["1,1", "3,1"]);
+    P.setMode("ignite");
+    await P.applyBrush(["1,1", "3,1"], { level: "base" });
+    assert.deepEqual(squaresOf(scene, "base", "burning"), ["3,1"], "only the bare grass floor catches");
+    P.setMode("paint");
+});
+
 test("A stroke keeps the brush it began with (review m4 S4): switching to Acid while Water is being written changes nothing", { skip }, async () => {
     const { scene } = world();
     const { P } = await loadPaint();

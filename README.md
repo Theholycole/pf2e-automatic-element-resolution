@@ -69,7 +69,13 @@ Air spreads fire to what can burn beside it, dries mud and clears snow. From the
 | Wood, stone and metal furniture | Difficult terrain. Wood burns like a wood floor, stone breaks like a stone floor, and metal conducts and corrodes like a metal floor |
 | Forge coals | 1d2 fire for each square entered and at each turn's start, and never burns out; water or cold puts them out to rubble, air fans them into burning ground |
 
-Man-made surfaces, like floors, furniture, sewage and forge coals, are hidden from players by default, since the map's art shows them. They still work the same, and a world setting shows them.
+Furniture, straw, sewage and forge coals are hidden from players by default, since the map's art shows them. They still work the same, and a world setting shows them.
+
+### Floors
+
+The **Floors** tab paints what the ground is made of, with no effect of its own: **Grass** (plain grass, which burns but isn't difficult terrain and gives no concealment, unlike tall grass), wood, stone or brick, metal, and a floor for every other element. Elements react with a floor as they would with that element: fire catches on grass or a wood floor, lightning runs along a metal or water floor, cold freezes a water floor. A floor is never difficult terrain, never hurts, gives no condition, and doesn't age away. The brush, Undo and Spell area work on floors as on everything else, and a floor sits under the environment module's terrain, so ice over a grass floor is still ice.
+
+Players never see floors, whatever the world setting, and hovering a square never names one for them. You see them on the Floors tab while it's open, or with the **Floors** button beside **Elements** in the token tools, which shows or hides them on your screen only and is off by default. Each floor's patch is named on its top-left square; hover any square for the rest. A square on fire shows a black-edged yellow flame for everyone, and its floor's color is left out, so a fire can be told from a wood floor without telling the colors apart.
 
 Damaging ground is set by Combat Simulator ratings: plain hazards, burning ground, brambles and lava rate as a typical spell at levels 5, 9, 13 and 17, for two foes making one 25-foot Stride. Their damage doesn't change with level.
 
@@ -166,15 +172,13 @@ A creature weak to a surface's trait takes damage equal to that weakness when it
 | Dust cloud | Earth, air |
 | Acid pool | Poison |
 | Broken glass | Earth |
-| Wood floor | Wood |
 | Straw | Plant, wood |
-| Stone or brick floor | Earth |
 | Sewage | Water, poison |
 | Wood furniture | Wood |
 | Stone furniture | Earth |
 | Metal furniture | Metal |
 
-Burning, ember, poison and deathly ground have those damage types, so the same counting applies to them.
+Burning, ember, poison and deathly ground have those damage types, so the same counting applies to them. Floors never do this.
 
 ## Undoing a move
 

@@ -12,6 +12,7 @@ import { partyLevel, placeObject } from "./objects.js";
 import { paintField, sceneFieldOf, setCycle, setSceneField, cycleOf } from "./fields.js";
 import { scatterGround, setStorm, stormOf } from "./storms.js";
 import { createItems } from "./items.js";
+import { isFloor, setInspecting } from "./floors.js";
 import { SURFACES } from "../src/surfaces.js";
 import { OBJECTS, objectInfo } from "../src/objects.js";
 import { mixPlan } from "../src/reactions.js";
@@ -291,19 +292,21 @@ export function refreshFootprints() {
 
 function windowHTML() {
     const scene = canvas.scene;
-    const surfaces = Object.entries(SURFACES).map(([key, surface]) => `<button type="button" data-pick="surface" data-value="${key}" ${tooltip(surfaceInfo(key))}>${swatch(surface.color)}${surface.label}</button>`).join("");
+    const surfaceButton = ([key, surface]) => `<button type="button" data-pick="surface" data-value="${key}" ${tooltip(surfaceInfo(key))}>${swatch(surface.color)}${surface.label}</button>`;
+    const surfaces = Object.entries(SURFACES).filter(([key]) => !isFloor(key)).map(surfaceButton).join("");
+    const floors = Object.entries(SURFACES).filter(([key]) => isFloor(key)).map(surfaceButton).join("");
     const objects = Object.values(OBJECTS).map((object) => `<button type="button" data-pick="object" data-value="${object.key}" ${objectTip(object)}>${swatch(object.tint)}${object.label}</button>`).join("");
     const fields = FIELD_ELEMENTS.map((element) => `<button type="button" data-pick="field" data-value="${element}" ${fieldTip(element)}>${fieldLabel(element)}</button>`).join("");
     const storms = Object.entries(STORMS).map(([key, storm]) => `<option value="${key}" ${stormOf(scene)?.key === key ? "selected" : ""}>${storm.label}</option>`).join("");
     const whole = FIELD_ELEMENTS.map((element) => `<option value="${element}" ${sceneFieldOf(scene)?.element === element ? "selected" : ""}>${fieldLabel(element)}</option>`).join("");
     const cycle = cycleOf(scene);
     return `<div class="pf2e-elements-paint">
-        <nav class="pf2e-elements-tabs"><button type="button" data-tab="surfaces" class="active">Surfaces</button><button type="button" data-tab="objects">Objects</button><button type="button" data-tab="weather">Weather</button><button type="button" data-tab="fields">Fields</button><button type="button" data-tab="items">Items</button></nav>
+        <nav class="pf2e-elements-tabs"><button type="button" data-tab="surfaces" class="active">Surfaces</button><button type="button" data-tab="floors" ${tooltip({ title: "Floors", lines: ["What the ground is made of, with no effect of its own: plain grass, a wood floor, a floor of any element. Elements react with them as they would with that element. Players never see them; you see them on this tab, or with the Floors button beside Elements."] })}>Floors</button><button type="button" data-tab="objects">Objects</button><button type="button" data-tab="weather">Weather</button><button type="button" data-tab="fields">Fields</button><button type="button" data-tab="items">Items</button></nav>
         <section data-section="surfaces">
             <div class="pf2e-elements-modes">${Object.entries(MODE_WORDS).map(([key, words]) => `<button type="button" data-mode="${key}" class="${mode === key ? "active" : ""}" ${tooltip({ title: words, lines: [MODE_TIPS[key]] })}>${words}</button>`).join("")}<button type="button" data-undo ${canUndo(scene) ? "" : "disabled"} ${tooltip({ title: "Undo", lines: ["Puts back the squares the last stroke on this scene changed, with their ages and lasting marks, if nothing else has changed them since."] })}><i class="fa-solid fa-rotate-left"></i> Undo</button></div>
             <div class="pf2e-elements-shape">Brush: ${[["stroke", "Squares"], ["rect", "Rectangle"], ["circle", "Circle"]].map(([key, words]) => `<label><input type="radio" name="pf2e-elements-shape" value="${key}" ${shape === key ? "checked" : ""}> ${words}</label>`).join(" ")} <label ${tooltip({ title: "Radius", lines: ["A circle's radius in feet, from the grid intersection nearest the pointer, as a burst covers it."] })}><input type="number" min="5" step="5" data-radius value="${radius}" style="width:4em"> ft</label></div>
             <p class="pf2e-elements-note" data-stack>Hover a square to see what's on it, floor first.</p>
-            <div class="pf2e-elements-grid">${surfaces}</div>
+            <div class="pf2e-elements-grid" data-grid="surfaces">${surfaces}</div><div class="pf2e-elements-grid" data-grid="floors" hidden>${floors}</div>
             <label ${tooltip({ title: "Mix with what's there", lines: ["Painting a surface onto another on top makes what the two make together, as their elements would: burning on a gale makes an ember cloud, water on burning puts it out. A floor or furniture under it stays. Off: the new surface covers the old one."] })}><input type="checkbox" data-mix ${mix ? "checked" : ""}> Mix with what's there</label><label><input type="checkbox" data-lasting ${lasting ? "checked" : ""}> Stays until something changes it</label>
             <label ${tooltip({ title: "Spell areas", lines: ["The last spell areas placed on this scene, with the time each was placed or moved. Picking one shows its squares on the scene: bright where the brush's action changes something, grey where it doesn't. Use asks before it changes anything, then gives its squares the brush's action on the area's floor: Ignite fuel under a Fireball, say. It only paints: nothing bursts again."] })}>Spell area <select data-footprint>${footprintOptions(scene)}</select></label><button type="button" data-footprint-use ${footprintsOf(scene).length ? "" : "disabled"}>Use with the brush's action…</button>
             <p>Pick an action, then a surface if it needs one, and click or drag on the scene.</p>
@@ -326,6 +329,7 @@ export function openPaint() {
     });
     dialog.addEventListener("close", () => {
         dialog = null;
+        setInspecting(false);
         lasting = false;
         fill = false;
         stroke = null;
@@ -337,7 +341,12 @@ export function openPaint() {
         const scene = canvas.scene;
         root.querySelectorAll("[data-tab]").forEach((tab) => tab.addEventListener("click", () => {
             root.querySelectorAll("[data-tab]").forEach((other) => other.classList.toggle("active", other === tab));
-            root.querySelectorAll("[data-section]").forEach((section) => { section.hidden = section.dataset.section !== tab.dataset.tab; });
+            // (Floors share the surfaces' brush, with their own list.)
+            const section = tab.dataset.tab === "floors" ? "surfaces" : tab.dataset.tab;
+            root.querySelectorAll("[data-section]").forEach((each) => { each.hidden = each.dataset.section !== section; });
+            root.querySelectorAll("[data-grid]").forEach((grid) => { grid.hidden = grid.dataset.grid !== tab.dataset.tab; });
+            root.querySelectorAll("[data-pick]").forEach((button) => button.classList.remove("active"));
+            setInspecting(tab.dataset.tab === "floors");
             pick(undefined);
         }));
         root.querySelector("[data-lasting]").addEventListener("change", (event) => { lasting = event.target.checked; });
