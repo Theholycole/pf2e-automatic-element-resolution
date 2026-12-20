@@ -61,10 +61,14 @@ async function react({ scene, token, elements, actor, item, key, creatureOnly = 
     const creature = creatureOf(token);
     const dc = dcFrom(actor, item) ?? sceneDC(scene);
     const level = levelOf(scene, token);
-    if (!creatureOnly) await postOnce(surfacePlans({ source: sourceOf(actor), elements, contact: (creature.elevation ?? 0) > 0 ? [] : creature.squares, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), direct, dc, hazardFormula: hazardFormula(scene), ...rulesWorld(scene, level) }), scene, key, level);
-    await postOnce(creaturePlans({ elements, creature, dc }), scene, `${key}:${token.id}`, level);
+    const ground = creatureOnly ? [] : surfacePlans({ source: sourceOf(actor), elements, contact: (creature.elevation ?? 0) > 0 ? [] : creature.squares, surfaces: surfacesOf(scene, level), creatures: creaturesOf(scene, level), direct, dc, hazardFormula: hazardFormula(scene), ...rulesWorld(scene, level) });
+    if (!creatureOnly) await postOnce(ground, scene, key, level);
+    const own = creaturePlans({ elements, creature, dc });
+    await postOnce(own, scene, `${key}:${token.id}`, level);
     // (It may already be on a card from an earlier target of the same roll.)
     for (const message of recentCards()) if (cardOf(message).from === key && cardOf(message).conducted) await dropTarget(message, token.id);
+    // (Suite review 12-20: how many plans it found — Treat as tells the GM when there were none.)
+    return ground.length + own.length;
 }
 
 // The GM's Treat as on a roll's message: its target (or, with none, the roller's own token) as if hit by this element, whatever the roll's own
@@ -83,8 +87,9 @@ export async function treatAs(message, element) {
         if (setOff(object, elements)) await (object.interactive ? interactObject(document, object, elements) : burstObject(document, object, { confirm: true }));
         return true;
     }
-    await react({ scene: document.parent, token: document, elements, actor: message.actor, item: message.item, key: `${message.id}:treat:${element}` });
-    return true;
+    // (Suite review 12-20: nothing to do there — a push with no free square to go to, no ground of that kind — is said, not silent.)
+    const found = await react({ scene: document.parent, token: document, elements, actor: message.actor, item: message.item, key: `${message.id}:treat:${element}` });
+    return found > 0 ? true : "none";
 }
 
 // A damage roll's message, on the active GM's client. Only a named target tells us anything yet.

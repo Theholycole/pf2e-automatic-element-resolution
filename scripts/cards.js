@@ -140,7 +140,7 @@ function statusLine(state) {
     const applied = state.targets.filter((target) => target.applied).length;
     const waiting = state.check ? state.targets.filter((target) => !target.applied && !target.degree).map((target) => target.name) : [];
     let text = "";
-    if (state.done) text = "Applied.";
+    if (state.done) text = state.groundSkipped && !state.targets?.length ? state.groundSkipped : "Applied.";
     else if (applied && waiting.length) text = `Applied to ${applied} of ${total}. Waiting for ${waiting.join(", ")}: Apply again once they've rolled.`;
     else if (applied) text = `Applied to ${applied} of ${total}. ${state.targets.filter((target) => !target.applied).map((target) => target.name).join(", ")} rolled: Apply again.`;
     else if (waiting.length && waiting.length < total) text = `Waiting for ${waiting.join(", ")} to roll.`;
@@ -510,12 +510,15 @@ async function applyNow(message) {
     // (The ground and an object's burst happen on the first Apply only: a later press for a late roll doesn't paint again.)
     // (A card from before groundDone was kept: if anyone on it was applied, its ground was too.)
     const ground = scene && !state.groundDone && !(state.groundDone === undefined && state.targets.some((target) => target.applied));
+    let groundSkipped = null;
     if (ground && state.to !== undefined && state.squares?.length) await paintSquares(scene, state.squares, state.to, { level, from: state.material });
     if (ground) {
         // (The ground may have changed since the card: only what's still as it found it changes, and a move goes only to a square that's still free.)
         const { changes, skipped } = freshChanges(scene, state);
         for (const change of changes) await paintSquares(scene, change.keys, change.to, { level, from: change.material, ages: change.ages ?? null });
         if (skipped) await ChatMessage.create({ speaker: { alias: "Elements" }, whisper: gmIds(), content: `<div class="pf2e-elements-card"><p>${escapeHTML(state.title)}: ${escapeHTML(skipped)}</p></div>` });
+        // (Suite review 12-20: a move refused at Apply doesn't read "Applied" on the card everyone sees.)
+        if (state.move && !changes.length) groundSkipped = "Nothing moved.";
     }
     for (const { actor, token } of stuck) {
         await setState(actor, "icebound", true);
@@ -523,5 +526,5 @@ async function applyNow(message) {
     }
     if (ground && state.burst) await finishBurst(scene, state);
     if (ground) await markGroup(state.group, { groundDone: true }, message.id);
-    await writeState(message, { ...state, targets, groundDone: state.groundDone || Boolean(scene), done: targets.every((target) => target.applied) });
+    await writeState(message, { ...state, targets, groundDone: state.groundDone || Boolean(scene), done: targets.every((target) => target.applied), ...(groundSkipped ? { groundSkipped } : {}) });
 }

@@ -23,6 +23,7 @@ export function bindTreatAs(message, html) {
         try {
             const done = await treatAs(message, element);
             if (!done) ui.notifications.warn("Treat as: there's no token on a scene to work it on.");
+            else if (done === "none") ui.notifications.info(`Treat as ${LABELS[element]}: nothing there reacts${element === "force" ? " (no loose square with free, unwalled ground beyond it)" : ""}, so no card.`);
         } catch (error) {
             ui.notifications.error(error.message);
             console.error(`${MODULE_ID} |`, error);

@@ -837,6 +837,25 @@ test("Treat as Force pushes the rubble under the target one square away from the
     await M.applyCard(card);
     assert.deepEqual(squaresOf(scene, "base", "rubble"), ["2,1"], "nothing moved onto the creature");
     assert.ok(game.messages.contents.some((message) => /nothing moved: a creature stands/.test(message.content ?? "")));
+    // (Suite review 12-20: the card everyone sees doesn't say Applied when nothing moved.)
+    const after = game.messages.contents.find((message) => message.id === card.id) ?? card;
+    assert.equal(after.flags[MOD].card.groundSkipped, "Nothing moved.");
+    assert.match(M.cardHTML(after.flags[MOD].card), /Nothing moved\./);
+    assert.doesNotMatch(M.cardHTML(after.flags[MOD].card), /Applied\./);
+});
+
+test("Treat as Force with nowhere free to push (Suite review 12-20): no card, and the GM is told rather than left with silence", { skip }, async () => {
+    const { scene, cards } = world();
+    await M.paintSquares(scene, ["2,1"], "rubble", { level: "base" });
+    const roller = addToken(scene, "Roller", "base", { x: 1, y: 1 });
+    const target = addToken(scene, "Target", "base", { x: 2, y: 1 });
+    addToken(scene, "Beyond", "base", { x: 3, y: 1 });
+    const before = cards().length;
+    assert.equal(await M.treatAs(treatMessage(target, roller.actor), "force"), "none");
+    assert.equal(cards().length, before);
+    await M.paintSquares(scene, ["5,5"], "rubble", { level: "base" });
+    const free = addToken(scene, "Free", "base", { x: 5, y: 5 });
+    assert.equal(await M.treatAs(treatMessage(free, roller.actor), "force"), true);
 });
 
 test("Treat as Time ages only what's still the age it was; a round's card isn't checked that way", { skip }, async () => {
