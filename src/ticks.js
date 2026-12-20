@@ -29,6 +29,7 @@ export function tickSurfaces(surfaces, { lives = DEFAULT_LIVES, spreadDC = SPREA
     const changes = [];
     const gone = new Map();
     for (const { id, material, squares, ages: before = {}, lasting = [] } of surfaces) {
+        if (layerOf(material) === "floor") continue;
         const life = lifetime(material, lives, fireLasts);
         const stays = new Set(lasting);
         const grown = Object.fromEntries(squares.map((key) => [key, (before[key] ?? 0) + 1]));
@@ -38,7 +39,10 @@ export function tickSurfaces(surfaces, { lives = DEFAULT_LIVES, spreadDC = SPREA
         if (ended.length) changes.push({ material, to: expiredTo(material), keys: ended, words: `${ENDINGS[material] ?? `${SURFACES[material]?.label ?? material} fades`} (${countOf(ended)}).` });
     }
     // (What's left after ageing, then after the wind: the weather below acts on this.)
-    let after = surfaces.map((surface) => ({ ...surface, squares: surface.squares.filter((key) => !gone.get(surface.id ?? surface.material).has(key)) }));
+    let after = surfaces.map(surface => {
+        const removed = gone.get(surface.id ?? surface.material);
+        return removed?.size ? { ...surface, squares: surface.squares.filter(key => !removed.has(key)) } : surface;
+    });
     if (wind) {
         const drifting = after.filter((surface) => SURFACES[surface.material]?.drifts && !surface.fixed);
         const blocked = new Set();
@@ -105,12 +109,12 @@ export function tickSurfaces(surfaces, { lives = DEFAULT_LIVES, spreadDC = SPREA
         }
         changes.push({ material: "burning", to: null, keys: out, words: `The rain puts out the fire (${countOf(out)}).` });
     }
-    const exposed = exposedSurfaces(after);
+    const exposed = after.some(s => s.material === "burning") ? exposedSurfaces(after) : [];
     // (One flat check per burning square beside it, until one catches.)
-    const burning = exposed.filter((surface) => surface.material === "burning").flatMap((surface) => surface.squares).filter((key) => !wet(key));
+    const burning = new Set(exposed.filter((surface) => surface.material === "burning").flatMap((surface) => surface.squares).filter((key) => !wet(key)));
     for (const { material, squares } of exposed.filter((surface) => SURFACES[surface.material]?.flammable)) {
         const caught = squares.filter((key) => !wet(key)).filter((key) => {
-            const beside = neighbours(key).filter((other) => burning.includes(other));
+            const beside = neighbours(key).filter((other) => burning.has(other));
             return beside.some(() => d20() >= (SURFACES[material].catches ?? spreadDC));
         });
         if (!caught.length) continue;
@@ -138,7 +142,7 @@ export function tickSurfaces(surfaces, { lives = DEFAULT_LIVES, spreadDC = SPREA
 function weatherChanges(surfaces, element, under) {
     const changes = [];
     for (const row of SURFACE_REACTIONS.filter((each) => each.element === element && !each.conduct && !each.hazard && !each.drift && !each.save && !each.notTrail)) {
-        for (const material of row.surfaces.filter((each) => each !== "burning")) {
+        for (const material of row.surfaces.filter((each) => each !== "burning" && layerOf(each) !== "floor")) {
             const keys = surfaces.filter((surface) => surface.material === material && !surface.fixed).flatMap((surface) => surface.squares.filter(under));
             if (keys.length) changes.push({ material, to: row.to, keys, words: `${row.title.replace("{surface}", (SURFACES[material]?.label ?? material).toLowerCase())} (${countOf(keys)}).` });
         }

@@ -51,7 +51,7 @@ export function specialPlans(element, surfaces, event) {
         return [plan];
     }
     if (element === "mind" || element === "mental") {
-        const key = touched.find(k => at(surfaces, k)?.material === "water");
+        const key = touched.find(k => at(surfaces, k)?.material === "water" || surfaces.some(s => s.material === "waterfloor" && s.squares.includes(k)));
         if (!key) return [];
         const plan = base(element, "reflection", "False reflection");
         plan.notes.push(`A false image appears in the water at ${key} until your next turn or until the water is disturbed. You may use it as a visual distraction to Create a Diversion. Spend the action and roll normally.`);

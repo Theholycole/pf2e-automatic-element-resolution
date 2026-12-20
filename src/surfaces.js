@@ -1,12 +1,14 @@
+import { FLOORS } from "./floors.js";
+
 // The ground's materials, and the geometry of a surface: squares on the grid as "column,row" keys. Touching squares of one material
 // are one body, which is what lightning runs along and what a flame lights. Pure.
 
 export const SURFACES = {
+    ...FLOORS,
     blighted: { label: "Blighted flowers", color: "#805077", flammable: true },
     shards: { label: "Frost shards", color: "#9cdaed" },
     quiet: { label: "Quiet passage", color: "#a69ec8" },
     water: { label: "Water", color: "#3f7fd6", conducts: true },
-    metal: { label: "Metal floor", color: "#8a8f98", conducts: true, manMade: true, floor: true },
     oil: { label: "Oil", color: "#4a3b22", flammable: true },
     plants: { label: "Plants", color: "#4f8a3a", flammable: true },
     thicket: { label: "Thicket", color: "#2f6b2a", flammable: true },
@@ -36,9 +38,7 @@ export const SURFACES = {
     dust: { label: "Dust cloud", color: "#b5a58a", cloud: true, drifts: true },
     twister: { label: "Twister", color: "#a9bcc8", cloud: true, drifts: true },
     // Man-made: the map's art shows what it is, so players don't see these unless the GM wants them to. catches: its own flat check for fire to spread to it.
-    woodfloor: { label: "Wood floor", color: "#a0713f", flammable: true, manMade: true, floor: true },
     straw: { label: "Straw", color: "#d9c15a", flammable: true, catches: 6, manMade: true },
-    stone: { label: "Stone or brick floor", color: "#9a948a", manMade: true, floor: true },
     sewage: { label: "Sewage", color: "#5f6b35", conducts: true, manMade: true },
     coals: { label: "Forge coals", color: "#b8491f", manMade: true },
     woodfurniture: { label: "Wood furniture", color: "#7d5430", flammable: true, manMade: true },

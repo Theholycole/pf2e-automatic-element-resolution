@@ -2,13 +2,14 @@
 // comments name the official text a row leans on. Pure: the Foundry side reads the world into plain data and carries out the plan.
 
 import { SURFACES, bodyFrom, burstSquares, exposedSurfaces, layerOf, movedSquares, onTop, touches } from "./surfaces.js";
+import { FLOOR_CONTACTS } from "./floors.js";
 import { specialPlans } from "./interactions.js";
 import { SURFACE_ELEMENTS, breaksSurface } from "./matchups.js";
 
 export const DEFAULTS = { conductFraction: 0.5, conductReach: 30 };
 
 // A damage roll or an effect's traits, as elements: [{ element, amount }]. Persistent damage doesn't count toward the amount.
-const ELEMENT_WORDS = { time: "time", force: "force", mind: "mind", mental: "mind", body: "body", spirit: "spirit", music: "music", space: "space", electricity: "electricity", fire: "fire", cold: "cold", water: "water", air: "air", earth: "earth", wood: "wood", plant: "wood", metal: "metal", poison: "poison", acid: "acid", sonic: "sonic", light: "light", darkness: "darkness", shadow: "darkness", void: "void", death: "void", vitality: "vitality", healing: "vitality" };
+const ELEMENT_WORDS = { holy: "holy", time: "time", force: "force", mind: "mind", mental: "mind", body: "body", spirit: "spirit", music: "music", space: "space", electricity: "electricity", fire: "fire", cold: "cold", water: "water", air: "air", earth: "earth", wood: "wood", plant: "wood", metal: "metal", poison: "poison", acid: "acid", sonic: "sonic", light: "light", darkness: "darkness", shadow: "darkness", void: "void", death: "void", vitality: "vitality", healing: "vitality" };
 export function elementsFrom({ damage = [], traits = [] } = {}) {
     const amounts = new Map();
     const causes = new Map();
@@ -32,7 +33,7 @@ export function elementsFrom({ damage = [], traits = [] } = {}) {
 
 // Element on a surface. to: the body becomes this material (null: gone). conduct: halved damage to the others on it. hazard: its own
 // damage, from GM Core's environmental table. check: on a save, what each degree adds.
-export const SURFACE_REACTIONS = [
+const reactions = [
     { key: "quiet-passage", element: "spirit", surfaces: ["death"], title: "Quiet passage until the next ground update", to: "quiet", notTrail: true },
     { key: "clear-quiet", element: "light", surfaces: ["quiet"], title: "Light cleanses the passage", to: null },
     { key: "restore-quiet", element: "vitality", surfaces: ["quiet"], title: "Life cleanses the passage", to: null },
@@ -48,7 +49,7 @@ export const SURFACE_REACTIONS = [
     { key: "ignite-plants", element: "fire", surfaces: ["plants", "thicket", "grass", "bramble", "flowers", "blighted", "woodfloor", "straw", "woodfurniture"], title: "Fire catches in the {surface}", to: "burning" },
     // (Mist, for the cloud's concealment.)
     { key: "boil", element: "fire", surfaces: ["water"], title: "The water boils into steam", to: "steam" },
-    { key: "melt", element: "fire", surfaces: ["ice"], title: "The ice melts", to: "water" },
+    { key: "melt", element: "fire", surfaces: ["ice"], title: "The {surface} melts", to: "water" },
     // (Quench and Sea Surge put out non-magical fires.)
     { key: "douse", element: "water", surfaces: ["burning"], title: "The water puts out the fire", to: "water" },
     { key: "smother", element: "cold", surfaces: ["burning"], title: "The cold puts out the fire", to: null },
@@ -59,7 +60,7 @@ export const SURFACE_REACTIONS = [
     // From the element chart (see matchups.js): what's weak to what, as things that make sense on a battlefield.
     { key: "mud", element: "earth", surfaces: ["water"], title: "The water turns to mud", to: "mud" },
     { key: "bury", element: "earth", surfaces: ["burning"], title: "The earth smothers the fire", to: null },
-    { key: "crush", element: "earth", surfaces: ["ice"], title: "The ice is crushed to rubble", to: "rubble" },
+    { key: "crush", element: "earth", surfaces: ["ice"], title: "The {surface} is crushed to rubble", to: "rubble" },
     { key: "dry-mud", element: "air", surfaces: ["mud"], title: "The wind dries the mud", to: null },
     { key: "drink", element: "wood", surfaces: ["water"], title: "Plants drink up the {surface}", to: "plants" },
     { key: "root", element: "wood", surfaces: ["mud", "rubble", "sand"], title: "Grass takes root in the {surface}", to: "grass" },
@@ -68,8 +69,8 @@ export const SURFACE_REACTIONS = [
     { key: "frost", element: "cold", surfaces: ["plants"], title: "Frost kills the plants", to: null },
     { key: "blight-thicket", element: "poison", surfaces: ["thicket"], title: "Poison kills back the thicket", to: "plants" },
     { key: "blight", element: "poison", surfaces: ["plants"], title: "Poison kills the plants", to: null },
-    { key: "shatter", element: "metal", surfaces: ["ice"], title: "The ice shatters", to: null },
-    { key: "shatter-sound", element: "sonic", surfaces: ["ice"], title: "The ice shatters", to: null },
+    { key: "shatter", element: "metal", surfaces: ["ice"], title: "The {surface} shatters", to: null },
+    { key: "shatter-sound", element: "sonic", surfaces: ["ice"], title: "The {surface} shatters", to: null },
     { key: "corrode", element: "acid", surfaces: ["metal", "metalfurniture"], title: "The acid eats the metal away", to: null },
     { key: "dispel-darkness", element: "light", surfaces: ["darkness", "lowlight"], title: "The light drives out the {surface}", to: null },
     { key: "deepen", element: "darkness", surfaces: ["lowlight"], title: "The dim light deepens into darkness", to: "darkness" },
@@ -122,9 +123,9 @@ export const SURFACE_REACTIONS = [
     { key: "freeze-sewage", element: "cold", surfaces: ["sewage"], title: "The sewage freezes", to: "ice" },
     { key: "drink-sewage", element: "wood", surfaces: ["sewage"], title: "Plants drink up the sewage", to: "plants" },
     { key: "clean-sewage", element: "vitality", surfaces: ["sewage"], title: "Life cleanses the sewage", to: "water" },
-    { key: "quench-coals", element: "water", surfaces: ["coals"], title: "The coals go out", to: "rubble" },
-    { key: "chill-coals", element: "cold", surfaces: ["coals"], title: "The coals go out", to: "rubble" },
-    { key: "fan-coals", element: "air", surfaces: ["coals"], title: "The wind fans the coals into flame", to: "burning" },
+    { key: "quench-coals", element: "water", surfaces: ["coals"], title: "The {surface} cools to rubble", to: "rubble" },
+    { key: "chill-coals", element: "cold", surfaces: ["coals"], title: "The {surface} cools to rubble", to: "rubble" },
+    { key: "fan-coals", element: "air", surfaces: ["coals"], title: "The wind fans the {surface} into flame", to: "burning" },
     // What makes sense once it's said out loud.
     { key: "spark-oil", element: "electricity", surfaces: ["oil"], title: "A spark lights the oil", to: "burning", hazard: true, persistentOnFailure: "1d6" },
     { key: "spark-cloud", element: "electricity", surfaces: ["toxic"], title: "A spark explodes the poison cloud", to: "embers", hazard: true },
@@ -133,7 +134,7 @@ export const SURFACE_REACTIONS = [
     { key: "wither-plants", element: "void", surfaces: ["plants", "flowers", "blighted", "bramble"], title: "The {surface} withers away", to: null },
     { key: "eat-plants", element: "acid", surfaces: ["plants", "grass", "flowers", "blighted", "woodfloor", "woodfurniture"], title: "The acid eats the {surface} away", to: null },
     { key: "soak-up", element: "earth", surfaces: ["oil", "acid"], title: "The earth soaks up the {surface}", to: null },
-    { key: "smother-coals", element: "earth", surfaces: ["coals"], title: "The earth smothers the coals", to: null },
+    { key: "smother-coals", element: "earth", surfaces: ["coals"], title: "The earth smothers the {surface}", to: null },
     { key: "bake-mud", element: "fire", surfaces: ["mud"], title: "The fire bakes the mud dry", to: null },
     { key: "freeze-mud", element: "cold", surfaces: ["mud"], title: "The mud freezes hard into rubble", to: "rubble" },
     { key: "freeze-oil", element: "cold", surfaces: ["oil"], title: "The oil freezes into a slick", to: "ice" },
@@ -142,6 +143,22 @@ export const SURFACE_REACTIONS = [
     { key: "clear-snow", element: "air", surfaces: ["snow"], title: "The wind blows the snow away", to: null },
     // Sow and harvest: a wood effect makes standing plants burst around those in them. It's never a creature walking past.
     { key: "harvest", element: "wood", surfaces: ["plants", "thicket", "bramble", "flowers"], title: "Harvest: thorns burst from the {surface}", to: null, hazard: true, damageType: "piercing", persistentOnFailure: null, onlyTouched: true, notTrail: true }
+];
+
+// The same rows drive both the hover help and actual resolution. A marked floor only
+// responds to its own element when explicitly targeted, never just by walking over it.
+const sigils = ["holy", "sonic", "force", "mind", "spirit", "body", "music", "space", "time"];
+export const SURFACE_REACTIONS = [
+    ...reactions.map(row => ({
+        ...row, surfaces: [...row.surfaces, ...Object.keys(FLOOR_CONTACTS).filter(key => FLOOR_CONTACTS[key].includes(row.key))]
+    })),
+    { key: "frost-lawn", element: "cold", surfaces: ["grassfloor"], title: "Grass freezes into frost shards", to: "shards" },
+    { key: "wash-poison", element: "water", surfaces: ["poisonfloor"], title: "Water washes the poison away", to: "water" },
+    { key: "purify-poison", element: "vitality", surfaces: ["poisonfloor"], title: "Vitality purifies the floor", to: null },
+    ...sigils.map(element => ({
+        key: "reveal-" + element, element, surfaces: [element + "floor"],
+        title: "The matching " + element + " mark lights up", to: "light", notTrail: true
+    }))
 ];
 
 // Element on a creature that was hit.
@@ -194,13 +211,14 @@ export function surfacePlans(event) {
                 const squares = (conductors ?? surfaces.filter(s => s.material === material && !s.fixed)).flatMap(s => s.squares);
                 const reach = reaction.conduct ? conductReach : Infinity;
                 // (Lightning doesn't pass a wall: blocked, from the Foundry side, says where one stands between two squares.)
-                const body = bodyFrom(contact, squares, reach, reaction.conduct ? blocked : null);
-                if (!body.size) continue;
+                // Large painted floors can span the entire map. Local reactions need no flood fill.
+                const onlyTouched = reaction.onlyTouched || (!reaction.hazard && !reaction.conduct && !reaction.drift);
+                if (!squares.length) continue;
+                const body = onlyTouched ? null : bodyFrom(contact, squares, reach, reaction.conduct ? blocked : null);
+                if (body && !body.size) continue;
                 // (Only the squares touched, except what spreads: lightning through a body, as far as it reaches, and lit oil or an exploding cloud, all at
                 // once. A cloud also moves as one.)
-                const reached = [...body.keys()];
-                const onlyTouched = reaction.onlyTouched || (!reaction.hazard && !reaction.conduct && !reaction.drift);
-                const keys = onlyTouched ? reached.filter((key) => contact.includes(key)) : reached;
+                const keys = body ? [...body.keys()] : [...new Set(contact)].filter(key => squares.includes(key));
                 if (!keys.length) continue;
                 const whole = keys;
                 const inBody = creatures.filter((creature) => !(reaction.conduct && conducted.has(creature.id)) && !direct.includes(creature.id) && touches(creature, whole, { cloud: SURFACES[material]?.cloud }));

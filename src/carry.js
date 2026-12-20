@@ -46,7 +46,7 @@ export function weaknessPlan({ creature, weaknesses = [], contact = [], surfaces
     let squares = 0;
     for (const surface of surfaces) {
         const touched = surface.squares.filter((key) => contact.includes(key)).length;
-        if (!touched || HAZARD_GROUND.has(surface.material)) continue;
+        if (!touched || SURFACES[surface.material]?.floor || HAZARD_GROUND.has(surface.material)) continue;
         for (const weakness of weaknesses) {
             if (!(SURFACE_TRAITS[surface.material] ?? []).includes(weakness.type) || !(weakness.value > 0)) continue;
             const hits = perSquare ? touched : 1;
