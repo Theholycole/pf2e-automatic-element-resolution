@@ -2,7 +2,10 @@
 .pf2e-elements-card p { margin: 0.25rem 0; }
 .pf2e-elements-note { font-size: 0.85em; opacity: 0.85; }
 .pf2e-elements-targets { width: 100%; margin: 0.25rem 0; }
-.pf2e-elements-targets tr.applied { opacity: 0.6; }
+.pf2e-elements-targets { background: rgba(0, 0, 0, 0.04); }
+.pf2e-elements-targets td { padding: 0.25rem; color: inherit; overflow-wrap: anywhere; }
+.pf2e-elements-targets td:empty { padding: 0; }
+.pf2e-elements-targets tr.applied { opacity: 0.8; }
 .pf2e-elements-apply { width: 100%; margin-top: 0.25rem; }
 .pf2e-elements-paint { display: flex; flex-direction: column; gap: 0.25rem; }
 .pf2e-elements-paint button { display: flex; align-items: center; gap: 0.5rem; justify-content: flex-start; }
