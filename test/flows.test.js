@@ -214,7 +214,7 @@ test("hidden creatures: never on the card everyone sees; their own card is whisp
     assert.deepEqual(cards()[2].whisper, ["gm"]);
 });
 
-const save = (card, target, outcome = "success") => M.onRollMessage({ flags: { pf2e: { context: { identifier: `${MOD}:${card.id}:${target}`, outcome } } }, rolls: [{ total: 23 }] });
+const save = (card, target, outcome = "success") => M.onRollMessage({ author: game.user, flags: { pf2e: { context: { type: "saving-throw", identifier: `${MOD}:${card.id}:${target}`, outcome } } }, rolls: [{ total: 23 }] });
 
 test("a card's queue: two saves at once both count, and two presses of Apply apply once", { skip }, async () => {
     const { scene } = world();
@@ -928,4 +928,31 @@ test("aiming a space ability at an anchor works it; aiming fire at an oil barrel
         globalThis.fromUuidSync = lookup;
     }
     void barrel;
+});
+
+// Re-review 12-22 (Claude): a card a player posted, a roll from someone who can't roll it, "Nothing moved." beside creatures, the tick's words.
+test("re-review 12-22: a player-posted card records no roll and applies nothing; a roll by a non-owner or with no roll isn't recorded", { skip }, async () => {
+    const { scene } = world();
+    const a = addToken(scene, "A", "base");
+    a.actor.testUserPermission = (user) => user.id === "owner";
+    const plan = { key: "blast", title: "Blast", targets: ["A"], check: { statistic: "reflex", dc: 20, basic: true }, damage: [{ amount: 6, type: "fire" }] };
+    const forged = await M.postPlan(plan, scene, { level: "base" });
+    forged.author = { id: "p", isGM: false };
+    await save(forged, "A", "failure");
+    assert.equal(M.cardOf(forged).targets[0].degree, null);
+    await M.applyCard(forged);
+    assert.equal(a.actor.hits, 0);
+    const card = await M.postPlan(plan, scene, { level: "base" });
+    const roll = (author, extra = {}) => M.onRollMessage({ author, flags: { pf2e: { context: { type: "saving-throw", identifier: `${MOD}:${card.id}:A`, outcome: "criticalFailure" } } }, rolls: [{ total: 3 }], ...extra });
+    await roll({ id: "p", isGM: false });
+    await roll(game.user, { rolls: [] });
+    assert.equal(M.cardOf(card).targets[0].degree, null);
+    await roll({ id: "owner", isGM: false });
+    assert.equal(M.cardOf(card).targets[0].degree, "criticalFailure");
+});
+
+test("re-review 12-22: a refused move reads 'Nothing moved.' on a card with creatures too; the applied tick has words", () => {
+    const html = M.cardHTML({ title: "Gust", done: true, groundSkipped: "Nothing moved.", targets: [{ id: "A", name: "A", applied: true, degree: "failure" }] });
+    assert.match(html, /Nothing moved\. Applied to the creatures\./);
+    assert.match(html, /pf2e-elements-sr-only">Applied</);
 });

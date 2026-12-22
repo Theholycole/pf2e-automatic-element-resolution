@@ -17,6 +17,9 @@ const STATISTICS = { reflex: "Reflex", acrobatics: "Acrobatics" };
 const CONDITION_WORDS = { maddened: "confused until the end of its next turn", dazzled: "dazzled", immobilized: "immobilized", icebound: "stuck in the ice, immobilized until it Escapes", prone: "prone", shocked: "shocked" };
 
 export const cardOf = (message) => message?.flags?.[MODULE_ID]?.[CARD] ?? null;
+// (Re-review 12-22: a card counts only when a GM posted it — every card is the GM's client's —, so a player's own message carrying the flag
+// gets no buttons, records no roll and applies nothing.)
+export const trustedCard = (message) => (message?.author?.isGM ? cardOf(message) : null);
 const identifierOf = (messageId, targetId) => `${MODULE_ID}:${messageId}:${targetId}`;
 
 // The GMs, for what only they may see.
@@ -117,7 +120,7 @@ export function cardHTML(state) {
     const damage = (state.damage ?? []).length ? `<p class="pf2e-elements-damage">Damage: ${state.damage.map((part) => `<strong>${part.amount}</strong> ${escapeHTML(part.type)}${part.formula ? ` (${escapeHTML(part.formula)})` : ""}`).join(", ")}</p>` : "";
     const rows = state.targets.map((target) => {
         const degree = !state.check || (state.rejected && !target.degree) ? "—" : target.degree ? `${DEGREES[target.degree]}${Number.isFinite(target.total) ? ` (${target.total})` : ""}` : `<button type="button" data-elements-action="roll" data-target="${target.id}"><i class="fa-solid fa-dice-d20"></i> Roll</button>`;
-        return `<tr class="${target.applied ? "applied" : ""}"><td>${escapeHTML(target.name)}</td><td>${degree}</td><td>${target.applied ? '<i class="fa-solid fa-check"></i>' : ""}</td></tr>`;
+        return `<tr class="${target.applied ? "applied" : ""}"><td>${escapeHTML(target.name)}</td><td>${degree}</td><td>${target.applied ? '<i class="fa-solid fa-check" aria-hidden="true"></i><span class="pf2e-elements-sr-only">Applied</span>' : ""}</td></tr>`;
     }).join("");
     // (A retired card: only why.)
     // (Once it has burst, the preview's "nothing has happened yet" is gone.)
@@ -140,9 +143,10 @@ function statusLine(state) {
     const applied = state.targets.filter((target) => target.applied).length;
     const waiting = state.check ? state.targets.filter((target) => !target.applied && !target.degree).map((target) => target.name) : [];
     let text = "";
-    if (state.done) text = state.groundSkipped && !state.targets?.length ? state.groundSkipped : "Applied.";
-    else if (applied && waiting.length) text = `Applied to ${applied} of ${total}. Waiting for ${waiting.join(", ")}: Apply again once they've rolled.`;
-    else if (applied) text = `Applied to ${applied} of ${total}. ${state.targets.filter((target) => !target.applied).map((target) => target.name).join(", ")} rolled: Apply again.`;
+    // (Re-review 12-22: a refused move said on a card with creatures too — "Nothing moved." before what was applied to them.)
+    if (state.done) text = state.groundSkipped ? (state.targets?.length ? `${state.groundSkipped} Applied to the creatures.` : state.groundSkipped) : "Applied.";
+    else if (applied && waiting.length) text = `${state.groundSkipped ? `${state.groundSkipped} ` : ""}Applied to ${applied} of ${total}. Waiting for ${waiting.join(", ")}: Apply again once they've rolled.`;
+    else if (applied) text = `${state.groundSkipped ? `${state.groundSkipped} ` : ""}Applied to ${applied} of ${total}. ${state.targets.filter((target) => !target.applied).map((target) => target.name).join(", ")} rolled: Apply again.`;
     else if (waiting.length && waiting.length < total) text = `Waiting for ${waiting.join(", ")} to roll.`;
     else if (state.check && total && !waiting.length) text = "Everyone has rolled: ready to Apply.";
     return text ? `<p class="pf2e-elements-status">${escapeHTML(text)}</p>` : "";
@@ -172,7 +176,7 @@ const hideCardSquares = () => {
 };
 
 export function bindCard(message, html) {
-    const state = cardOf(message);
+    const state = trustedCard(message);
     if (!state) return;
     if (game.user.isGM && (state.move || state.changes?.length) && !state.done) {
         html.addEventListener("mouseenter", () => showCardSquares(state));
@@ -222,7 +226,17 @@ export async function onRollMessage(message) {
     if (typeof identifier !== "string" || !identifier.startsWith(`${MODULE_ID}:`)) return;
     const [, messageId, targetId] = identifier.split(":");
     const card = game.messages.get(messageId);
-    if (!cardOf(card)) return;
+    if (!trustedCard(card)) return;
+    // (Re-review 12-22: a real check — PF2e's roll on the message — by a GM or an owner of the row's creature; anyone else's message with
+    // the identifier isn't recorded.)
+    if (!message.rolls?.length || !["skill-check", "saving-throw", "perception-check", "check", "flat-check"].includes(message.flags?.pf2e?.context?.type)) return;
+    const roller = message.author;
+    if (!roller) return;
+    if (!roller.isGM) {
+        const row = cardOf(card).targets?.find((entry) => entry.id === targetId);
+        const rowActor = row?.actorUuid ? await fromUuid(row.actorUuid).catch(() => null) : row?.tokenUuid ? (await fromUuid(row.tokenUuid).catch(() => null))?.actor : null;
+        if (!rowActor?.testUserPermission?.(roller, "OWNER")) return;
+    }
     const outcome = message.flags.pf2e.context.outcome;
     const total = message.rolls?.[0]?.total ?? null;
     // (In the card's queue, from its state as it is by then: two saves at once both count.)
@@ -260,7 +274,7 @@ export async function onCardRequest(message) {
     const request = message.flags?.[MODULE_ID]?.cardRequest;
     if (!request || !isActiveGM()) return;
     const card = game.messages.get(request.messageId);
-    if (message.author?.isGM && cardOf(card)) await (request.action === "leave" ? onCardQueue(card, leaveNow) : onCardQueue(card, applyNow));
+    if (message.author?.isGM && trustedCard(card)) await (request.action === "leave" ? onCardQueue(card, leaveNow) : onCardQueue(card, applyNow));
     await message.delete();
 }
 
@@ -332,7 +346,7 @@ export async function leaveSurface(message) {
     return askActiveGM(message, "leave");
 }
 async function leaveNow(message) {
-    const state = cardOf(message);
+    const state = trustedCard(message);
     if (!state?.leave?.length) return;
     const scene = game.scenes.get(state.sceneId);
     if (!scene) return;
@@ -456,7 +470,7 @@ export async function applyCard(message) {
     return askActiveGM(message, "apply");
 }
 async function applyNow(message) {
-    const state = cardOf(message);
+    const state = trustedCard(message);
     if (!state || state.done) return;
     // (An object's burst: its group claims the object before any damage or paint. A card whose object has burst some other way, through another
     // card, or was moved, does nothing, and nor does its GMs' half.)
