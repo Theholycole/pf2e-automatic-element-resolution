@@ -497,9 +497,9 @@ async function applyNow(message) {
             const share = (!state.check ? 1 : state.check.basic ? BASIC_SAVE[target.degree] ?? 1 : 1) * (state.doubled?.includes(target.id) ? 2 : 1);
             const formulas = (state.damage ?? []).map((part) => [state.hazard ? hazardAmount(part.amount, state.hazard, actor.attributes ?? {}) : Math.floor(part.amount * share), part.type]).filter(([amount]) => amount > 0).map(([amount, type]) => `${amount}[${type}]`);
             // (The conducted mark: this damage can't set off another conduction.)
-            if (formulas.length && DamageRoll) await actor.applyDamage({ damage: await new DamageRoll(formulas.length === 1 ? formulas[0] : `{${formulas.join(",")}}`).evaluate(), token, rollOptions: new Set([CONDUCTED]) });
+            if (formulas.length && DamageRoll) await actor.applyDamage({ damage: await new DamageRoll(formulas.length === 1 ? formulas[0] : `{${formulas.join(",")}}`).evaluate(), token, effectUse: `element:${message.id}:damage`, rollOptions: new Set([CONDUCTED]) });
             const row = state.degrees?.[target.degree ?? "automatic"] ?? {};
-            if (row.persistent && DamageRoll) await actor.applyDamage({ damage: await new DamageRoll(`(${row.persistent})[persistent,${state.element}]`).evaluate(), token, rollOptions: new Set([CONDUCTED]) });
+            if (row.persistent && DamageRoll) await actor.applyDamage({ damage: await new DamageRoll(`(${row.persistent})[persistent,${state.element}]`).evaluate(), token, effectUse: `element:${message.id}:persistent`, rollOptions: new Set([CONDUCTED]) });
             // (Stuck in the ice comes once the ice is there.)
             if (row.condition === "icebound") stuck.push({ actor, token });
             else if (row.condition) await addCondition(actor, row.condition);
